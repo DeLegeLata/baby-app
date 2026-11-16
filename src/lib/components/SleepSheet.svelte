@@ -18,6 +18,7 @@
     type SleepKind
   } from '../model';
   import ActivityPicker from './ActivityPicker.svelte';
+  import { guessKind } from '../engine';
 
   let dialog = $state<HTMLDialogElement | null>(null);
   let kind = $state<SleepKind>('nap');
@@ -32,6 +33,9 @@
   let activities = $state<Activity[]>([]);
   let error = $state('');
   let confirming = $state(false);
+  // A new sleep's kind (and bed or car) follows the time entered, until someone picks one.
+  let kindPicked = false;
+  let placePicked = false;
 
   const tz = $derived(app.settings.time_zone);
   const editing = $derived(ui.sleep?.id ? (app.sleeps.find((s) => s.id === ui.sleep!.id) ?? null) : null);
@@ -64,6 +68,16 @@
     activities = [...((src.activities as Activity[] | undefined) ?? [])];
     error = '';
     confirming = false;
+    kindPicked = false;
+    placePicked = false;
+  }
+
+  function retime() {
+    if (ui.sleep?.id || kindPicked) return;
+    const at = fromLocalInput(inBed || asleep, tz);
+    if (!at) return;
+    kind = guessKind(app.input, inBed ? 'bed' : 'asleep', Date.parse(at));
+    if (!placePicked && place !== null) place = kind === 'catnap' ? 'car' : 'bed';
   }
 
   function close() {
@@ -136,14 +150,14 @@
   <label for="sleep-kind">Kind</label>
   <div class="chips" id="sleep-kind" role="group">
     {#each SLEEP_KINDS as k}
-      <button aria-pressed={kind === k} onclick={() => (kind = k)}>{KIND_LABEL[k]}</button>
+      <button aria-pressed={kind === k} onclick={() => ((kind = k), (kindPicked = true))}>{KIND_LABEL[k]}</button>
     {/each}
   </div>
 
   <label for="in-bed">In bed (optional)</label>
-  <input id="in-bed" type="datetime-local" bind:value={inBed} />
+  <input id="in-bed" type="datetime-local" bind:value={inBed} oninput={retime} />
   <label for="asleep">Fell asleep</label>
-  <input id="asleep" type="datetime-local" bind:value={asleep} />
+  <input id="asleep" type="datetime-local" bind:value={asleep} oninput={retime} />
   <label for="woke">{kind === 'night' ? 'Up for the day' : 'Woke'} (leave empty if still asleep)</label>
   <input id="woke" type="datetime-local" bind:value={woke} />
 
@@ -181,7 +195,7 @@
   <label for="place">Where</label>
   <div class="chips" id="place" role="group">
     {#each PLACES as p}
-      <button aria-pressed={place === p} onclick={() => (place = place === p ? null : p)}>{PLACE_LABEL[p]}</button>
+      <button aria-pressed={place === p} onclick={() => ((place = place === p ? null : p), (placePicked = true))}>{PLACE_LABEL[p]}</button>
     {/each}
   </div>
 

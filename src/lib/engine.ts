@@ -419,6 +419,27 @@ export class History {
   }
 
   /**
+   * The night as his usual night, when no night is logged for it and nothing
+   * is running: from the latest bedtime (his usual bedtime if none is set) to
+   * his usual wake-up. Between those he is shown as asleep; until noon the
+   * morning can still be logged with "Up for the day". Nothing is stored.
+   */
+  assumedNight(): { date: DateKey; start: number; end: number } | null {
+    if (this.current()) return null;
+    const now = this.input.now;
+    const today = this.today();
+    for (const date of [today, addDays(today, -1)]) {
+      if ((this.byDay.get(date) ?? []).some((s) => s.kind === 'night')) continue;
+      const next = addDays(date, 1);
+      const by = this.schedule(date).latestBedtime ?? learn(this, date).bedtime;
+      const start = atMinutes(date, Math.round(by), this.tz);
+      const end = atMinutes(next, Math.round(learn(this, next).wake), this.tz);
+      if (start <= now && now < atMinutes(next, 12 * 60, this.tz)) return { date, start, end };
+    }
+    return null;
+  }
+
+  /**
    * When he last got up, and what was assumed to get there: a nap nobody
    * marked over, today's nap if none is logged (unless he skipped it), and his
    * usual wake-up if last night is not logged at all. So the time he has been

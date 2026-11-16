@@ -152,6 +152,8 @@ class AppState {
   lastUp = $derived(this.history.lastUp());
   /** today's nap window, if no nap is logged and he did not skip it */
   napAssumed = $derived(this.history.assumedNap());
+  /** last night or tonight as his usual night, if no night is logged for it */
+  nightAssumed = $derived(this.history.assumedNight());
 
   bedtime = $derived<BedtimePlan | null>(
     this.current?.kind === 'night' ? null : planBedtime(this.input, this.today)

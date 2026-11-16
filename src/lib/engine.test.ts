@@ -413,6 +413,29 @@ describe('times nobody marked', () => {
     expect(new History(input(sleeps, t(THU, '13:45'), { days })).assumedNap()).toBeNull();
   });
 
+  it('takes an unlogged night as his usual night until noon, and not once a night is logged', () => {
+    const nap = sleep('nap', THU, '12:40', '14:10');
+    const at = (when: string) => new History(input([nap], when)).assumedNight();
+    expect(at(t(THU, '20:00'))).toBeNull();
+    const night = at(t(THU, '23:00'))!;
+    expect(night.date).toBe(THU);
+    expect([clock(night.start), clock(night.end)]).toEqual(['8:30 p.m.', '6:30 a.m.']);
+    expect(at(t(FRI, '06:13'))).toMatchObject({ date: THU });
+    expect(at(t(FRI, '11:59'))).toMatchObject({ date: THU });
+    expect(at(t(FRI, '12:00'))).toBeNull();
+    // Put to bed, or the night logged afterwards: nothing is assumed.
+    const inBed = { ...sleep('night', THU, '20:00', null), asleep_at: null, in_bed_at: t(THU, '20:00') };
+    expect(new History(input([nap, inBed], t(THU, '23:00'))).assumedNight()).toBeNull();
+    const logged = sleep('night', THU, '20:12', '+06:13');
+    expect(new History(input([nap, logged], t(FRI, '07:00'))).assumedNight()).toBeNull();
+  });
+
+  it('guesses a sleep entered for the evening as a night, whenever it is entered', () => {
+    const all = input([], t(FRI, '06:13'));
+    expect(guessKind(all, 'asleep')).toBe('catnap');
+    expect(guessKind(all, 'asleep', toMs(t(THU, '20:12')))).toBe('night');
+  });
+
   it('prefers a logged wake-up, and skips the nap when he did not nap', () => {
     const sleeps = [inBedOnly(WED, '20:00', '+06:45')];
     const morning = new History(input(sleeps, t(THU, '09:00'))).lastUp()!;

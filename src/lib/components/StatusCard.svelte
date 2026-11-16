@@ -22,6 +22,10 @@
       ? app.napAssumed
       : null
   );
+  // Up, no night logged, between the latest bedtime and his usual wake-up: shown as asleep for the night.
+  const nightNow = $derived(
+    app.phase === 'awake' && !napNow && app.nightAssumed && app.now < app.nightAssumed.end ? app.nightAssumed : null
+  );
 
   /** "in 1 h 25 min", "5 min ago" */
   function relative(target: number): string {
@@ -61,6 +65,14 @@
     <p class="muted">
       No nap is logged, so his usual nap is assumed. If he is not napping, tap "He did not nap" on the
       {app.todaySchedule.daycare ? 'Daycare' : 'Nap'} card.
+    </p>
+  {:else if nightNow}
+    <p class="muted">Night (assumed)</p>
+    <p class="big">Asleep {dur((app.now - nightNow.start) / 60_000)}</p>
+    <p class="muted">{tidy(`Since ${at(nightNow.start)}, up about ${at(nightNow.end)}.`)}</p>
+    <p class="muted">
+      No night is logged, so his usual night is assumed. Tap "Put to bed" or "Fell asleep" if he is still up,
+      or "Up for the day" in the morning.
     </p>
   {:else if app.phase === 'awake'}
     <p class="muted">Awake</p>
