@@ -4,6 +4,7 @@
   import { app } from '../state.svelte';
   import { ui } from '../ui.svelte';
   import { fromLocalInput, toLocalInput } from '../format';
+  import TimeField from './TimeField.svelte';
 
   let dialog = $state<HTMLDialogElement | null>(null);
   let start = $state('');
@@ -64,9 +65,9 @@
   </div>
 
   <label for="habit-start">{noun === 'screen' ? 'Screen on' : 'Soother in'}</label>
-  <input id="habit-start" type="datetime-local" bind:value={start} />
+  <TimeField id="habit-start" bind:value={start} />
   <label for="habit-end">{noun === 'screen' ? 'Screen off' : 'Soother out'} (empty if still {noun === 'screen' ? 'on' : 'in'})</label>
-  <input id="habit-end" type="datetime-local" bind:value={end} />
+  <TimeField id="habit-end" bind:value={end} fallback={start} />
 
   <label for="habit-note">Note (optional)</label>
   <input id="habit-note" bind:value={note} maxlength="200" />

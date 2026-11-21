@@ -95,6 +95,23 @@ export const TUNING = {
   dstStepMin: 15
 } as const;
 
+/**
+ * The day the app falls back on when nothing is logged, in minutes from
+ * midnight: up at 8 a.m., a home-day nap from 12:30 to 3 p.m., asleep by
+ * 8:30 p.m. (Daycare naps keep the daycare window from Settings.) A night
+ * nobody ended is taken as over at the wake time once `nightGraceMin` has
+ * passed, so a missed "Up for the day" never leaves him asleep for days.
+ */
+export const ASSUME = {
+  wake: 8 * 60,
+  napStart: 12 * 60 + 30,
+  napEnd: 15 * 60,
+  bed: 20 * 60 + 30,
+  nightGraceMin: 120,
+  /** an "up since" older than this is not believed: he slept, so today's assumed wake is taken */
+  maxAwakeH: 16
+} as const;
+
 // --- Inputs --------------------------------------------------------------------
 
 export type SleepLike = Pick<
@@ -245,6 +262,13 @@ export function sleepBand(birth_at: string | null, now: number, timeZone: string
 /** `assumed` when nobody marked the end and it is taken from the nap window (see History.assumedWoke). */
 export type Span = { start: number; end: number; len: number; open: boolean; assumed?: boolean };
 
+/** When he last got up; `assumed` says why when it was not logged, and `fix` is the sleep to correct. */
+export type LastUp = {
+  at: number;
+  assumed: string | null;
+  fix: { id: string | null; kind: SleepKind; start: number; end: number } | null;
+};
+
 export type DayFacts = {
   date: DateKey;
   off: boolean;
@@ -387,42 +411,51 @@ export class History {
     return inBed + Math.round(learn(this, date).settle) * MINUTE;
   }
 
+  /** The nap window assumptions use (see assumedWindow). */
+  assumedNapWindow(date: DateKey): { start: number; end: number } | null {
+    return assumedWindow(this.schedule(date));
+  }
+
   /**
-   * When a nap or catnap nobody marked over is taken to have ended: at the end
+   * When a sleep nobody marked over is taken to have ended. A nap: at the end
    * of the nap window, or an hour after he fell asleep if that is later (half
-   * an hour for a catnap). Only once that is an hour past, so a long nap still
-   * running is not cut short; null until then, and for nights, which wait for
-   * "Up for the day".
+   * an hour for a catnap), once that is an hour past, so a long nap still
+   * running is not cut short. A night: at 8 a.m. the next morning (an hour
+   * after he fell asleep if that is later), once two hours past. Null until then.
    */
   assumedWoke(s: SleepLike): number | null {
-    if (s.woke_at || s.kind === 'night') return null;
+    if (s.woke_at) return null;
     // A sleep with no time asleep reaches here only for the live view, never from facts().
     const asleep = s.asleep_at ? toMs(s.asleep_at) : this.assumedAsleep(s);
     if (asleep === null) return null;
     const date = dayOf(s, this.tz);
+    if (s.kind === 'night') {
+      const end = Math.max(atMinutes(addDays(date, 1), ASSUME.wake, this.tz), asleep + HOUR);
+      return this.input.now >= end + ASSUME.nightGraceMin * MINUTE ? end : null;
+    }
     let end = asleep + (s.kind === 'nap' ? TUNING.napAssumeMin : TUNING.catnapAssumeMin) * MINUTE;
-    const napEnd = this.schedule(date).napEnd;
+    const napEnd = this.assumedNapWindow(date)?.end ?? null;
     if (s.kind === 'nap' && napEnd !== null) end = Math.max(end, atMinutes(date, napEnd, this.tz));
     return this.input.now >= end + TUNING.napGraceMin * MINUTE ? end : null;
   }
 
   /**
-   * Today's nap as the day's nap window, when no nap is logged and nobody said
-   * he skipped it. While the window runs he is shown as napping.
+   * Today's nap as the assumed nap window, when no nap is logged and nobody
+   * said he skipped it. While the window runs he is shown as napping.
    */
   assumedNap(): { start: number; end: number } | null {
     const today = this.today();
-    const sched = this.schedule(today);
-    if (sched.noNap || sched.napStart === null || sched.napEnd === null) return null;
+    const win = this.assumedNapWindow(today);
+    if (this.schedule(today).noNap || !win) return null;
     if ((this.byDay.get(today) ?? []).some((s) => s.kind === 'nap')) return null;
-    return { start: atMinutes(today, sched.napStart, this.tz), end: atMinutes(today, sched.napEnd, this.tz) };
+    return { start: atMinutes(today, win.start, this.tz), end: atMinutes(today, win.end, this.tz) };
   }
 
   /**
-   * The night as his usual night, when no night is logged for it and nothing
-   * is running: from the latest bedtime (his usual bedtime if none is set) to
-   * his usual wake-up. Between those he is shown as asleep; until noon the
-   * morning can still be logged with "Up for the day". Nothing is stored.
+   * The night as the fallback night, when no night is logged for it and
+   * nothing is running: asleep at 8:30 p.m., up at 8 a.m. Between those he is
+   * shown as asleep; until noon the morning can still be logged with "Up for
+   * the day". Nothing is stored.
    */
   assumedNight(): { date: DateKey; start: number; end: number } | null {
     if (this.current()) return null;
@@ -431,29 +464,35 @@ export class History {
     for (const date of [today, addDays(today, -1)]) {
       if ((this.byDay.get(date) ?? []).some((s) => s.kind === 'night')) continue;
       const next = addDays(date, 1);
-      const by = this.schedule(date).latestBedtime ?? learn(this, date).bedtime;
-      const start = atMinutes(date, Math.round(by), this.tz);
-      const end = atMinutes(next, Math.round(learn(this, next).wake), this.tz);
+      const start = atMinutes(date, ASSUME.bed, this.tz);
+      const end = atMinutes(next, ASSUME.wake, this.tz);
       if (start <= now && now < atMinutes(next, 12 * 60, this.tz)) return { date, start, end };
     }
     return null;
   }
 
   /**
-   * When he last got up, and what was assumed to get there: a nap nobody
-   * marked over, today's nap if none is logged (unless he skipped it), and his
-   * usual wake-up if last night is not logged at all. So the time he has been
-   * up never runs on from a sleep that went unlogged.
+   * When he last got up, and what was assumed to get there: a sleep nobody
+   * marked over, today's nap if none is logged (unless he skipped it), and
+   * 8 a.m. if last night is not logged at all. So the time he has been up
+   * never runs on from a sleep that went unlogged. `fix` is the sleep to open
+   * to put the real time in: an existing one by id, or a new one with these times.
    */
-  lastUp(): { at: number; assumed: string | null } | null {
-    const seen: { at: number; assumed: string | null }[] = [];
+  lastUp(): LastUp | null {
+    const seen: LastUp[] = [];
     for (const s of this.sleeps) {
       if (s.woke_at) {
-        seen.push({ at: toMs(s.woke_at), assumed: null });
+        seen.push({ at: toMs(s.woke_at), assumed: null, fix: null });
       } else {
         const end = this.assumedWoke(s);
-        const what = s.kind === 'nap' ? 'His nap' : 'The catnap';
-        if (end !== null) seen.push({ at: end, assumed: `${what} was not marked over, so it is taken as ending then.` });
+        const what = s.kind === 'nap' ? 'His nap' : s.kind === 'night' ? 'That night' : 'The catnap';
+        if (end !== null) {
+          seen.push({
+            at: end,
+            assumed: `${what} was never marked over, so he is taken as up at ${clockAt(end, this.tz)}.`,
+            fix: { id: s.id, kind: s.kind, start: startMs(s)!, end }
+          });
+        }
       }
     }
     const today = this.today();
@@ -461,20 +500,48 @@ export class History {
     if (nap) {
       seen.push({
         at: nap.end,
-        assumed: `No nap is logged, so his usual nap, ${clockAt(nap.start, this.tz)} to ${clockAt(nap.end, this.tz)}, is assumed.`
+        assumed: `No nap is logged, so a nap from ${clockAt(nap.start, this.tz)} to ${clockAt(nap.end, this.tz)} is assumed.`,
+        fix: { id: null, kind: 'nap', start: nap.start, end: nap.end }
       });
     }
-    if (!(this.byDay.get(addDays(today, -1)) ?? []).some((s) => s.kind === 'night')) {
-      seen.push({
-        at: atMinutes(today, Math.round(learn(this, today).wake), this.tz),
-        assumed: 'Last night is not logged, so his usual wake-up time is assumed.'
-      });
-    }
+    const wake = this.assumedWake(today);
+    if (!(this.byDay.get(addDays(today, -1)) ?? []).some((s) => s.kind === 'night')) seen.push(wake);
     // The latest that has happened; a logged time wins a tie. Logged times always
     // count: the engine's clock moves once a minute, so one just logged can be ahead of it.
     const past = seen.filter((u) => u.assumed === null || u.at <= this.input.now);
     past.sort((a, b) => b.at - a.at || Number(a.assumed !== null) - Number(b.assumed !== null));
-    return past[0] ?? null;
+    const best = past[0] ?? null;
+    // Common sense: nobody is up for 16 hours straight without it showing. If the
+    // latest wake is older than that and this morning's 8 a.m. has come, take that.
+    if ((!best || this.input.now - best.at > ASSUME.maxAwakeH * HOUR) && wake.at <= this.input.now) {
+      return wake;
+    }
+    return best;
+  }
+
+  /** 8 a.m. on this date, as the assumed end of the night before. */
+  private assumedWake(date: DateKey): LastUp {
+    const at = atMinutes(date, ASSUME.wake, this.tz);
+    const night = (this.byDay.get(addDays(date, -1)) ?? []).find((s) => s.kind === 'night' && !s.woke_at);
+    return {
+      at,
+      assumed: `Last night's wake-up is not logged, so he is taken as up at ${clockAt(at, this.tz)}.`,
+      fix: night
+        ? { id: night.id, kind: 'night', start: startMs(night)!, end: at }
+        : { id: null, kind: 'night', start: atMinutes(addDays(date, -1), ASSUME.bed, this.tz), end: at }
+    };
+  }
+
+  /** Sleeps in the past fortnight nobody marked over that are now taken as over: each needs a real time. */
+  unfinished(): { sleep: SleepLike; end: number }[] {
+    const from = this.input.now - 14 * DAY_MIN * MINUTE;
+    const out: { sleep: SleepLike; end: number }[] = [];
+    for (const s of this.sleeps) {
+      if (s.woke_at || startMs(s)! < from) continue;
+      const end = this.assumedWoke(s);
+      if (end !== null) out.push({ sleep: s, end });
+    }
+    return out;
   }
 
   /**
@@ -504,6 +571,18 @@ export type NapScenario = {
   catnaps: Span[];
   note: string | null;
 };
+
+/**
+ * The nap window taken when no nap is logged: daycare's window from Settings
+ * on a daycare day, a window set for that day with "Change today", else
+ * 12:30 to 3 p.m. Null if the day has no nap window at all.
+ */
+export function assumedWindow(sched: DaySchedule): { start: number; end: number } | null {
+  if (sched.daycare || sched.overridden) {
+    return sched.napStart !== null && sched.napEnd !== null ? { start: sched.napStart, end: sched.napEnd } : null;
+  }
+  return { start: ASSUME.napStart, end: ASSUME.napEnd };
+}
 
 export function napScenario(
   facts: DayFacts,
@@ -538,9 +617,10 @@ export function napScenario(
     const note = sched.daycare ? 'Daycare reported no nap today.' : 'He did not nap today.';
     return { kind: 'skipped', nap: null, catnaps, note };
   }
-  if (sched.napStart !== null && sched.napEnd !== null) {
-    const window = `${clock12(sched.napStart)} to ${clock12(sched.napEnd)}`;
-    const nap = { start: sched.napStart, end: sched.napEnd, len: sched.napEnd - sched.napStart };
+  const win = sched.napStart !== null && sched.napEnd !== null ? { start: sched.napStart, end: sched.napEnd } : null;
+  if (win) {
+    const window = `${clock12(win.start)} to ${clock12(win.end)}`;
+    const nap = { start: win.start, end: win.end, len: win.end - win.start };
     if (sched.daycare) {
       return {
         kind: 'assumed',
@@ -551,9 +631,9 @@ export function napScenario(
     }
     // Only one parent logs, so a nap nobody logged is taken as had; "He did not nap" says otherwise.
     const note =
-      nowMin < sched.napStart
+      nowMin < win.start
         ? `Planning on his nap, ${window}.`
-        : nowMin < sched.napEnd + TUNING.napGraceMin
+        : nowMin < win.end + TUNING.napGraceMin
           ? `Assuming his nap, ${window}.`
           : `No nap logged, so assuming he napped ${window}. If he did not, tap "He did not nap" on the Nap card.`;
     return { kind: 'assumed', nap, catnaps, note };
@@ -1008,7 +1088,13 @@ export function planBedtime(input: EngineInput, onDate?: DateKey): BedtimePlan {
   // On a home day he is expected to have the suggested nap, unless the day sets its own times.
   const own = h.days.get(date)?.override ?? {};
   const suggested = own.nap_start && own.nap_end ? null : suggestNap(h, date, learned);
-  const napSched = suggested ? { ...sched, napStart: suggested.asleepBy, napEnd: suggested.upBy } : sched;
+  // Once the suggested nap is well past with nothing logged, the fallback nap (12:30 to 3) is taken instead.
+  const lapsed = suggested !== null && !facts.nap && nowMin >= suggested.upBy + TUNING.napGraceMin;
+  const napSched = lapsed
+    ? { ...sched, napStart: ASSUME.napStart, napEnd: ASSUME.napEnd }
+    : suggested
+      ? { ...sched, napStart: suggested.asleepBy, napEnd: suggested.upBy }
+      : sched;
   const scn = napScenario(facts, napSched, learned.napLen, nowMin);
   if (scn.note) assumptions.push(scn.note);
   const nap = napEffect(scn, learned);
@@ -1197,10 +1283,17 @@ export function guessKind(
 
 // --- Reminders ------------------------------------------------------------------------------
 
-export type ReminderKind = 'bedtime' | 'wake' | 'bath' | 'log_wake' | 'log_nap';
+export type ReminderKind = 'bedtime' | 'wake' | 'bath' | 'log_wake' | 'log_nap' | 'log_bed';
 
-/** When to nudge a parent to log what happened, in minutes from midnight. */
-export const LOG_NUDGE = { wake: 7 * 60 + 30, nap: 14 * 60 + 30 };
+/**
+ * When to nudge a parent to check what the app assumed, in minutes from
+ * midnight: half an hour after each assumed time (8 a.m. up, the nap's end at
+ * 3 p.m., asleep by 8:30 p.m.).
+ */
+export const LOG_NUDGE = { wake: ASSUME.wake + 30, nap: ASSUME.napEnd + 30, bed: ASSUME.bed + 30 };
+
+/** Nudges are planned this many days ahead, so they still come on days the app is never opened. */
+export const LOG_NUDGE_DAYS = 7;
 
 export type PlannedReminder = {
   kind: ReminderKind;
@@ -1262,17 +1355,19 @@ export function plannedReminders(input: EngineInput, name: string): PlannedRemin
 }
 
 /**
- * Nudges to log his wake-up at 7:30 a.m. and his nap at 2:30 p.m., for today
- * and tomorrow by the calendar, so the evening before already has the morning
- * one in place. Each is cancelled once what it asks for is in: last night
- * marked up for the day; a nap logged (a running one counts) or the day marked
- * no nap.
+ * Nudges to check what the app assumed, for each of the next seven days by the
+ * calendar, so they keep coming even if nobody opens the app: the wake-up at
+ * 8:30 a.m., the home-day nap at 3:30 p.m. (never on daycare days) and bedtime
+ * at 9 p.m. Each is cancelled once what it asks for is in: last night marked up
+ * for the day; a nap logged (a running one counts) or the day marked no nap;
+ * tonight's night logged (put to bed or asleep).
  */
 function logNudges(h: History, name: string): PlannedReminder[] {
   const tz = h.tz;
   const first = dateKey(h.input.now, tz);
   const out: PlannedReminder[] = [];
-  for (const date of [first, addDays(first, 1)]) {
+  for (let i = 0; i < LOG_NUDGE_DAYS; i++) {
+    const date = addDays(first, i);
     const up = (h.byDay.get(addDays(date, -1)) ?? []).some(
       (s) => s.kind === 'night' && s.woke_at !== null && dateKey(s.woke_at, tz) === date
     );
@@ -1280,8 +1375,8 @@ function logNudges(h: History, name: string): PlannedReminder[] {
       kind: 'log_wake',
       date,
       sendAt: up ? null : atMinutes(date, LOG_NUDGE.wake, tz),
-      title: `When did ${name} wake up?`,
-      body: 'Tap to log his wake-up time.'
+      title: `Was ${name} up at ${clock12(ASSUME.wake)}?`,
+      body: tidy(`That is what the app assumes. Tap to put in when he really got up.`)
     });
 
     const sched = h.schedule(date);
@@ -1289,9 +1384,18 @@ function logNudges(h: History, name: string): PlannedReminder[] {
     out.push({
       kind: 'log_nap',
       date,
-      sendAt: napped || sched.noNap ? null : atMinutes(date, LOG_NUDGE.nap, tz),
-      title: `Log ${name}'s nap`,
-      body: sched.daycare ? 'Tap to enter the daycare nap from Kindertales.' : 'Tap to enter when he napped today.'
+      sendAt: napped || sched.noNap || sched.daycare ? null : atMinutes(date, LOG_NUDGE.nap, tz),
+      title: `Did ${name} nap ${clock12(ASSUME.napStart)} to ${clock12(ASSUME.napEnd)}?`,
+      body: 'That is what the app assumes. Tap to put in the real nap, or that he skipped it.'
+    });
+
+    const inBed = (h.byDay.get(date) ?? []).some((s) => s.kind === 'night');
+    out.push({
+      kind: 'log_bed',
+      date,
+      sendAt: inBed ? null : atMinutes(date, LOG_NUDGE.bed, tz),
+      title: `Was ${name} asleep by ${clock12(ASSUME.bed)}?`,
+      body: 'That is what the app assumes. Tap to put in when he went down.'
     });
   }
   return out;

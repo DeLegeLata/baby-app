@@ -1,5 +1,5 @@
 // Which screen and which sheet are open. Any component can open a sheet.
-import type { Sleep } from './model';
+import type { Sleep, SleepKind } from './model';
 import type { DateKey } from './time';
 
 export type SleepDraft = { id: string | null; preset: Partial<Sleep> };
@@ -21,12 +21,29 @@ class Ui {
   /** the growth sheet: a new measurement (id null) or one to edit */
   growth = $state<{ id: string | null } | null>(null);
 
-  editSleep(id: string) {
-    this.sleep = { id, preset: {} };
+  /** Edit a sleep; `preset` fills in fields it lacks (an assumed wake-up, say), all still adjustable. */
+  editSleep(id: string, preset: Partial<Sleep> = {}) {
+    this.sleep = { id, preset };
   }
 
   newSleep(preset: Partial<Sleep> = {}) {
     this.sleep = { id: null, preset };
+  }
+
+  /**
+   * Open what the app assumed so the real times can go in: the sleep itself if
+   * it exists (with the assumed end filled in), else a new one with the
+   * assumed times. `end` null leaves the end empty (he may still be asleep).
+   */
+  fixSleep(fix: { id: string | null; kind: SleepKind; start: number; end: number | null }) {
+    const woke_at = fix.end === null ? null : new Date(fix.end).toISOString();
+    if (fix.id) return this.editSleep(fix.id, woke_at ? { woke_at } : {});
+    this.newSleep({
+      kind: fix.kind,
+      place: fix.kind === 'catnap' ? 'car' : 'bed',
+      asleep_at: new Date(fix.start).toISOString(),
+      woke_at
+    });
   }
 }
 

@@ -122,9 +122,10 @@ describe("today's nap", () => {
   it('takes a home-day nap nobody logged as had, until a parent says he did not nap', () => {
     const before = planBedtime(input([], t(SAT, '15:00')));
     expect(clock(before.asleepBy)).toBe('8:15 p.m.');
+    // Long past the suggested nap with nothing logged: the fallback nap, 12:30 to 3.
     const after = planBedtime(input([], t(SAT, '16:00')));
-    expect(clock(after.asleepBy)).toBe('8:15 p.m.');
-    expect(after.assumptions.join(' ')).toMatch(/No nap logged, so assuming he napped 12:30 p\.m\. to 2:30 p\.m\./);
+    expect(clock(after.asleepBy)).toBe('8:30 p.m.');
+    expect(after.assumptions.join(' ')).toMatch(/No nap logged, so assuming he napped 12:30 p\.m\. to 3:00 p\.m\./);
     const days: DayLike[] = [{ date: SAT, override: {}, off_tag: null, no_nap: true, deleted_at: null }];
     const skipped = planBedtime(input([], t(SAT, '16:00'), { days }));
     expect(clock(skipped.asleepBy)).toBe('7:15 p.m.');
@@ -393,11 +394,33 @@ describe('times nobody marked', () => {
     // Up Wednesday at 6:30; Wednesday night was put down but never marked, then removed.
     const sleeps = [sleep('night', '2026-10-06', '20:15', '+06:30')];
     const morning = new History(input(sleeps, t(THU, '09:00'))).lastUp()!;
-    expect(clock(morning.at)).toBe('6:30 a.m.');
-    expect(morning.assumed).toMatch(/Last night is not logged/);
+    expect(clock(morning.at)).toBe('8:00 a.m.');
+    expect(morning.assumed).toMatch(/Last night's wake-up is not logged/);
+    expect(morning.fix).toMatchObject({ id: null, kind: 'night' });
+    // A daycare day keeps daycare's window.
     const evening = new History(input(sleeps, t(THU, '17:00'))).lastUp()!;
     expect(clock(evening.at)).toBe('2:30 p.m.');
-    expect(evening.assumed).toMatch(/No nap is logged, so his usual nap, 12:30 p\.m\. to 2:30 p\.m\., is assumed/);
+    expect(evening.assumed).toMatch(/No nap is logged, so a nap from 12:30 p\.m\. to 2:30 p\.m\. is assumed/);
+    // A home day: 12:30 to 3.
+    const saturday = new History(input([], t(SAT, '17:00'))).lastUp()!;
+    expect(clock(saturday.at)).toBe('3:00 p.m.');
+  });
+
+  it('ends a night nobody marked over at 8 a.m., two hours on, instead of running for days', () => {
+    // Asleep Tuesday 7:51 p.m., never marked up (his real 93-hour case).
+    const night = sleep('night', WED, '19:51', null);
+    const FRI = addDays(THU, 1);
+    expect(new History(input([night], t(THU, '09:59'))).current()?.id).toBe(night.id);
+    const after = new History(input([night], t(THU, '10:00')));
+    expect(after.current()).toBeNull();
+    expect(clock(after.lastUp()!.at)).toBe('8:00 a.m.');
+    expect(after.lastUp()!.fix).toMatchObject({ id: night.id, kind: 'night' });
+    expect(after.unfinished().map((u) => u.sleep.id)).toEqual([night.id]);
+    // Days later, nothing logged since: up since this morning or the assumed nap, never since Thursday.
+    expect(new History(input([night], t(FRI, '10:00'))).lastUp()!.at).toBe(toMs(t(FRI, '08:00')));
+    expect(new History(input([night], t(FRI, '17:00'))).lastUp()!.at).toBe(toMs(t(FRI, '14:30')));
+    const evening = new History(input([night], t(FRI, '22:00'))).assumedNight()!;
+    expect([clock(evening.start), clock(evening.end)]).toEqual(['8:30 p.m.', '8:00 a.m.']);
   });
 
   it('takes the nap window as his nap while it runs, unless a nap is logged or he skipped it', () => {
@@ -419,7 +442,7 @@ describe('times nobody marked', () => {
     expect(at(t(THU, '20:00'))).toBeNull();
     const night = at(t(THU, '23:00'))!;
     expect(night.date).toBe(THU);
-    expect([clock(night.start), clock(night.end)]).toEqual(['8:30 p.m.', '6:30 a.m.']);
+    expect([clock(night.start), clock(night.end)]).toEqual(['8:30 p.m.', '8:00 a.m.']);
     expect(at(t(FRI, '06:13'))).toMatchObject({ date: THU });
     expect(at(t(FRI, '11:59'))).toMatchObject({ date: THU });
     expect(at(t(FRI, '12:00'))).toBeNull();
@@ -457,7 +480,7 @@ describe('times nobody marked', () => {
     expect(later.current()).toBeNull();
     // An hour after he fell asleep is later than the 2:30 end of the window.
     expect(clock(later.lastUp()!.at)).toBe('2:45 p.m.');
-    expect(later.lastUp()!.assumed).toMatch(/not marked over/);
+    expect(later.lastUp()!.assumed).toMatch(/never marked over/);
     expect(later.facts(THU).nap).toMatchObject({ open: false, assumed: true, len: 60 });
     expect(planBedtime(input([nap], t(THU, '16:00'))).assumptions.join(' ')).toMatch(
       /not marked over, so it is taken as ending at 2:45 p\.m\./
@@ -486,12 +509,12 @@ describe('reminders', () => {
   const nudge = (list: ReturnType<typeof plannedReminders>, kind: string, date: string) =>
     list.find((r) => r.kind === kind && r.date === date)!;
 
-  it('nudges at 7:30 a.m. to log the wake-up, planned the evening before, until he is marked up', () => {
+  it('nudges at 8:30 a.m. to check the wake-up, planned the evening before, until he is marked up', () => {
     const FRI = addDays(THU, 1);
     const down = sleep('night', THU, '20:15', null);
     const evening = plannedReminders(input([down], t(THU, '21:00')), 'Sam');
-    expect(clock(nudge(evening, 'log_wake', FRI).sendAt!)).toBe('7:30 a.m.');
-    expect(nudge(evening, 'log_wake', FRI).title).toBe('When did Sam wake up?');
+    expect(clock(nudge(evening, 'log_wake', FRI).sendAt!)).toBe('8:30 a.m.');
+    expect(nudge(evening, 'log_wake', FRI).title).toBe('Was Sam up at 8:00 a.m.?');
 
     const up = { ...down, woke_at: t(THU, '+06:40') };
     const morning = plannedReminders(input([up], t(FRI, '06:45')), 'Sam');
@@ -501,27 +524,36 @@ describe('reminders', () => {
     expect(nudge(plannedReminders(input([doze], t(THU, '21:00')), 'Sam'), 'log_wake', FRI).sendAt).not.toBeNull();
   });
 
-  it('nudges at 2:30 p.m. to log the nap, until one is logged or the day is marked no nap', () => {
-    const day = plannedReminders(input([], t(THU, '10:00')), 'Sam');
-    expect(clock(nudge(day, 'log_nap', THU).sendAt!)).toBe('2:30 p.m.');
-    expect(nudge(day, 'log_nap', THU).body).toBe('Tap to enter the daycare nap from Kindertales.');
-    expect(nudge(plannedReminders(input([], t(SAT, '10:00')), 'Sam'), 'log_nap', SAT).body).toBe(
-      'Tap to enter when he napped today.'
-    );
+  it('nudges at 3:30 p.m. on home days only to check the nap, until one is logged or the day is marked no nap', () => {
+    const day = plannedReminders(input([], t(SAT, '10:00')), 'Sam');
+    expect(clock(nudge(day, 'log_nap', SAT).sendAt!)).toBe('3:30 p.m.');
+    expect(nudge(day, 'log_nap', SAT).title).toBe('Did Sam nap 12:30 p.m. to 3:00 p.m.?');
+    // Never on a daycare day.
+    expect(nudge(plannedReminders(input([], t(THU, '10:00')), 'Sam'), 'log_nap', THU).sendAt).toBeNull();
 
-    const nap = sleep('nap', THU, '12:40', '14:15');
-    expect(nudge(plannedReminders(input([nap], t(THU, '14:20')), 'Sam'), 'log_nap', THU).sendAt).toBeNull();
-    const running = sleep('nap', THU, '13:00', null);
-    expect(nudge(plannedReminders(input([running], t(THU, '14:00')), 'Sam'), 'log_nap', THU).sendAt).toBeNull();
-    const days: DayLike[] = [{ date: THU, override: {}, off_tag: null, no_nap: true, deleted_at: null }];
-    expect(nudge(plannedReminders(input([], t(THU, '14:00'), { days }), 'Sam'), 'log_nap', THU).sendAt).toBeNull();
+    const nap = sleep('nap', SAT, '12:40', '14:15');
+    expect(nudge(plannedReminders(input([nap], t(SAT, '14:20')), 'Sam'), 'log_nap', SAT).sendAt).toBeNull();
+    const running = sleep('nap', SAT, '13:00', null);
+    expect(nudge(plannedReminders(input([running], t(SAT, '14:00')), 'Sam'), 'log_nap', SAT).sendAt).toBeNull();
+    const days: DayLike[] = [{ date: SAT, override: {}, off_tag: null, no_nap: true, deleted_at: null }];
+    expect(nudge(plannedReminders(input([], t(SAT, '14:00'), { days }), 'Sam'), 'log_nap', SAT).sendAt).toBeNull();
   });
 
-  it('plans the nudges overnight too, and puts them after the others', () => {
+  it('nudges at 9 p.m. to check bedtime, until a night is logged', () => {
+    const day = plannedReminders(input([], t(THU, '10:00')), 'Sam');
+    expect(clock(nudge(day, 'log_bed', THU).sendAt!)).toBe('9:00 p.m.');
+    const down = sleep('night', THU, '20:15', null);
+    expect(nudge(plannedReminders(input([down], t(THU, '20:20')), 'Sam'), 'log_bed', THU).sendAt).toBeNull();
+  });
+
+  it('plans the nudges a week ahead, so they come even if the app is not opened', () => {
     const night = sleep('night', THU, '20:15', null);
     const overnight = plannedReminders(input([night], t(THU, '+01:00')), 'Sam');
-    expect(overnight.map((r) => r.kind)).toEqual(['wake', 'bedtime', 'log_wake', 'log_nap', 'log_wake', 'log_nap']);
-    expect(clock(nudge(overnight, 'log_wake', '2026-10-09').sendAt!)).toBe('7:30 a.m.');
+    expect(overnight.slice(0, 2).map((r) => r.kind)).toEqual(['wake', 'bedtime']);
+    const wakes = overnight.filter((r) => r.kind === 'log_wake');
+    expect(wakes).toHaveLength(7);
+    expect(wakes.every((r) => r.sendAt !== null)).toBe(true);
+    expect(clock(nudge(overnight, 'log_wake', '2026-10-09').sendAt!)).toBe('8:30 a.m.');
   });
 });
 
@@ -832,9 +864,12 @@ describe('the nap to aim for on a home day', () => {
     const morning = planBedtime(input(night, t(SAT, '09:00')));
     expect(morning.assumptions.join(' ')).toMatch(/Planning on his nap, 11:30 a\.m\. to 2:00 p\.m\./);
     expect(clock(morning.asleepBy)).toBe('8:00 p.m.');
+    const during = planBedtime(input(night, t(SAT, '14:30')));
+    expect(during.assumptions.join(' ')).toMatch(/Assuming his nap, 11:30 a\.m\. to 2:00 p\.m\./);
+    // An hour past it with nothing logged: the fallback nap, 12:30 to 3.
     const lapsed = planBedtime(input(night, t(SAT, '15:30')));
-    expect(lapsed.assumptions.join(' ')).toMatch(/No nap logged, so assuming he napped 11:30 a\.m\. to 2:00 p\.m\./);
-    expect(clock(lapsed.asleepBy)).toBe('8:00 p.m.');
+    expect(lapsed.assumptions.join(' ')).toMatch(/Assuming his nap, 12:30 p\.m\. to 3:00 p\.m\./);
+    expect(clock(lapsed.asleepBy)).toBe('8:30 p.m.');
     const days: DayLike[] = [
       { date: SAT, override: { nap_start: '13:00', nap_end: '15:00' }, off_tag: null, no_nap: false, deleted_at: null }
     ];

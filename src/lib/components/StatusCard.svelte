@@ -4,7 +4,7 @@
   // opened up to show why the app chose it.
   import { app } from '../state.svelte';
   import { ui } from '../ui.svelte';
-  import { clockAt, dur, since, tidy } from '../format';
+  import { clockAt, dayLabel, dur, since, tidy } from '../format';
   import { KIND_LABEL, MOODS, MOOD_LABEL, SLEEP_KINDS } from '../model';
   import { netSleepMinutes, wakingMinutes } from '../engine';
   import ActivityPicker from './ActivityPicker.svelte';
@@ -58,22 +58,36 @@
 </script>
 
 <section class="card status" aria-live="polite">
+  {#each app.unfinished as u (u.sleep.id)}
+    <p class="banner">
+      {tidy(
+        `${KIND_LABEL[u.sleep.kind]} from ${dayLabel(Date.parse(u.sleep.asleep_at ?? u.sleep.in_bed_at!), tz)}, ${at(
+          Date.parse(u.sleep.asleep_at ?? u.sleep.in_bed_at!)
+        )}, was never marked over. Taken as over at ${at(u.end)}.`
+      )}
+      <button class="primary" onclick={() => ui.fixSleep({ id: u.sleep.id, kind: u.sleep.kind, start: 0, end: u.end })}>
+        Set the real time
+      </button>
+    </p>
+  {/each}
   {#if napNow}
     <p class="muted">Nap (assumed)</p>
     <p class="big">Asleep {dur((app.now - napNow.start) / 60_000)}</p>
     <p class="muted">{tidy(`Since ${at(napNow.start)}, up about ${at(napNow.end)}.`)}</p>
     <p class="muted">
-      No nap is logged, so his usual nap is assumed. If he is not napping, tap "He did not nap" on the
+      No nap is logged, so a nap is assumed. If he is not napping, tap "He did not nap" on the
       {app.todaySchedule.daycare ? 'Daycare' : 'Nap'} card.
     </p>
+    <button onclick={() => ui.fixSleep({ id: null, kind: 'nap', start: napNow.start, end: null })}>
+      Set when he really went down
+    </button>
   {:else if nightNow}
-    <p class="muted">Night (assumed)</p>
+    <p class="muted">Asleep for the night (assumed)</p>
     <p class="big">Asleep {dur((app.now - nightNow.start) / 60_000)}</p>
-    <p class="muted">{tidy(`Since ${at(nightNow.start)}, up about ${at(nightNow.end)}.`)}</p>
-    <p class="muted">
-      No night is logged, so his usual night is assumed. Tap "Put to bed" or "Fell asleep" if he is still up,
-      or "Up for the day" in the morning.
-    </p>
+    <p class="muted">Not logged, so taken as asleep since {tidy(`${at(nightNow.start)}.`)}</p>
+    <button onclick={() => ui.fixSleep({ id: null, kind: 'night', start: nightNow.start, end: null })}>
+      Set when he really fell asleep
+    </button>
   {:else if app.phase === 'awake'}
     <p class="muted">Awake</p>
     <p class="big">
@@ -81,7 +95,11 @@
     </p>
     {#if app.lastUp}
       <p class="muted">since {at(app.lastUp.at)}</p>
-      {#if app.lastUp.assumed}<p class="muted">{app.lastUp.assumed}</p>{/if}
+      {#if app.lastUp.assumed}
+        {@const fix = app.lastUp.fix}
+        <p class="muted">{app.lastUp.assumed}</p>
+        {#if fix}<button onclick={() => ui.fixSleep(fix)}>Set the real time</button>{/if}
+      {/if}
     {/if}
   {:else if app.phase === 'in_bed' && cur}
     <p class="muted">In bed for {KIND_LABEL[cur.kind].toLowerCase()}</p>
@@ -165,7 +183,7 @@
         {#each plan.reasons as reason}<li>{reason}</li>{/each}
       </ul>
     </details>
-  {:else if app.bedtime}
+  {:else if app.bedtime && !nightNow}
     {@const plan = app.bedtime}
     <p class="next">
       Asleep by <span class="when">{at(plan.asleepBy)}</span>

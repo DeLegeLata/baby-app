@@ -18,6 +18,7 @@
     type SleepKind
   } from '../model';
   import ActivityPicker from './ActivityPicker.svelte';
+  import TimeField from './TimeField.svelte';
   import { guessKind } from '../engine';
 
   let dialog = $state<HTMLDialogElement | null>(null);
@@ -154,12 +155,12 @@
     {/each}
   </div>
 
-  <label for="in-bed">In bed (optional)</label>
-  <input id="in-bed" type="datetime-local" bind:value={inBed} oninput={retime} />
   <label for="asleep">Fell asleep</label>
-  <input id="asleep" type="datetime-local" bind:value={asleep} oninput={retime} />
+  <TimeField id="asleep" bind:value={asleep} onchange={retime} />
   <label for="woke">{kind === 'night' ? 'Up for the day' : 'Woke'} (leave empty if still asleep)</label>
-  <input id="woke" type="datetime-local" bind:value={woke} />
+  <TimeField id="woke" bind:value={woke} fallback={asleep} />
+  <label for="in-bed">In bed (optional)</label>
+  <TimeField id="in-bed" bind:value={inBed} onchange={retime} fallback={asleep} />
 
   {#if kind === 'night'}
     <label for="wakings">Night wakings</label>
@@ -171,9 +172,9 @@
             <button class="ghost" onclick={() => wakings.splice(i, 1)}>Remove</button>
           </div>
           <label for="waking-start-{i}">Woke</label>
-          <input id="waking-start-{i}" type="datetime-local" bind:value={w.start} />
+          <TimeField id="waking-start-{i}" bind:value={w.start} />
           <label for="waking-end-{i}">Back asleep (empty if still awake)</label>
-          <input id="waking-end-{i}" type="datetime-local" bind:value={w.end} />
+          <TimeField id="waking-end-{i}" bind:value={w.end} fallback={w.start} />
           <div class="chips" style="margin-top: 6px">
             <button aria-pressed={w.soother} onclick={() => (w.soother = !w.soother)}>Soother put back in</button>
           </div>

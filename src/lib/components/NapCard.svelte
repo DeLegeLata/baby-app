@@ -7,6 +7,7 @@
   import { app } from '../state.svelte';
   import { clock12, clockAt, dur, tidy } from '../format';
   import { netSleepMinutes } from '../engine';
+  import TimeField from './TimeField.svelte';
   import { clockString, isoWeekday, minutesOf, parseClock } from '../time';
 
   const tz = $derived(app.settings.time_zone);
@@ -153,16 +154,10 @@
       <button class="link" onclick={useUsual}>{suggestion ? 'Use the suggested time' : 'Use the usual time'}</button>
     {/if}
 
-    <div class="grid2">
-      <div>
-        <label for="nap-from">Nap from</label>
-        <input id="nap-from" type="time" bind:value={from} />
-      </div>
-      <div>
-        <label for="nap-to">to</label>
-        <input id="nap-to" type="time" bind:value={to} />
-      </div>
-    </div>
+    <label for="nap-from">Nap from</label>
+    <TimeField id="nap-from" bind:value={from} fallback="12:30" />
+    <label for="nap-to">to</label>
+    <TimeField id="nap-to" bind:value={to} fallback="15:00" />
 
     <div class="row" style="margin-top: 10px">
       <button class="primary" onclick={save}>Save nap</button>

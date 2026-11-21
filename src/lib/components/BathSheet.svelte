@@ -4,6 +4,7 @@
   import { app } from '../state.svelte';
   import { ui } from '../ui.svelte';
   import { fromLocalInput, toLocalInput } from '../format';
+  import TimeField from './TimeField.svelte';
 
   let dialog = $state<HTMLDialogElement | null>(null);
   let when = $state('');
@@ -58,7 +59,7 @@
   </div>
 
   <label for="bath-when">When</label>
-  <input id="bath-when" type="datetime-local" bind:value={when} />
+  <TimeField id="bath-when" bind:value={when} />
 
   <label for="bath-note">Note (optional)</label>
   <input id="bath-note" bind:value={note} maxlength="200" />

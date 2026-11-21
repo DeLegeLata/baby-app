@@ -154,6 +154,8 @@ class AppState {
   napAssumed = $derived(this.history.assumedNap());
   /** last night or tonight as his usual night, if no night is logged for it */
   nightAssumed = $derived(this.history.assumedNight());
+  /** sleeps nobody marked over that are now taken as over: each wants its real end */
+  unfinished = $derived(this.history.unfinished());
 
   bedtime = $derived<BedtimePlan | null>(
     this.current?.kind === 'night' ? null : planBedtime(this.input, this.today)
@@ -478,11 +480,22 @@ class AppState {
     return this.act(() => deleteSleep(cur.id));
   }
 
+  /**
+   * Last night went unlogged: log it now, put to bed at the time he is taken
+   * as asleep and never marked asleep, so that time stays an assumption.
+   */
+  private logAssumedNight(fields: Partial<Sleep>) {
+    const night = this.nightAssumed;
+    if (!night) return;
+    const in_bed_at = new Date(night.start).toISOString();
+    return this.act((who) => createSleep(who, 'night', { in_bed_at, place: 'bed', ...fields }));
+  }
+
   /** End a nap, or start a night waking. */
   wokeUp() {
     const cur = this.current;
-    if (!cur) return;
     const now = new Date().toISOString();
+    if (!cur) return this.logAssumedNight({ wakings: [{ start: now, end: null }] });
     if (cur.kind !== 'night') return this.act(() => updateSleep(cur.id, { woke_at: now }));
     const wakings = plain(cur.wakings);
     return this.act(() => updateSleep(cur.id, { wakings: [...wakings, { start: now, end: null }] }));
@@ -499,7 +512,7 @@ class AppState {
   /** The night is over. If he was already awake, the night ended when that waking began. */
   upForTheDay() {
     const cur = this.current;
-    if (!cur) return;
+    if (!cur) return this.logAssumedNight({ woke_at: new Date().toISOString() });
     const wakings = plain(cur.wakings);
     const open = wakings.find((w) => !w.end);
     const woke = open ? open.start : new Date().toISOString();

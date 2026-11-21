@@ -25,16 +25,19 @@
   import ConflictDialog from './lib/components/ConflictDialog.svelte';
   import { since } from './lib/format';
   import { addDays, atMinutes } from './lib/time';
+  import { ASSUME } from './lib/engine';
 
   app.init();
 
   // A tapped nudge ("When did he wake up?", "Log his nap") opens where that is
   // entered. It comes in the address when the app was closed, or as a message
   // from the service worker when it was already open (public/push-sw.js).
-  type Nudge = { kind: 'log_wake' | 'log_nap'; date: string };
+  type Nudge = { kind: 'log_wake' | 'log_nap' | 'log_bed'; date: string };
 
   function asNudge(kind: unknown, date: unknown): Nudge | null {
-    return (kind === 'log_wake' || kind === 'log_nap') && typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)
+    return (kind === 'log_wake' || kind === 'log_nap' || kind === 'log_bed') &&
+      typeof date === 'string' &&
+      /^\d{4}-\d{2}-\d{2}$/.test(date)
       ? { kind, date }
       : null;
   }
@@ -69,32 +72,31 @@
 
   async function openNudge({ kind, date }: Nudge) {
     ui.tab = 'sleep';
+    const tz = app.settings.time_zone;
+    const at = (d: string, min: number) => atMinutes(d, min, tz);
     if (kind === 'log_wake') {
-      // Last night, to fill in "Up for the day"; a new night if it was never logged.
+      // Last night, with "Up for the day" filled in as 8 a.m. to adjust; a new night if it was never logged.
       const night = app.sleepsOn(addDays(date, -1)).find((s) => s.kind === 'night');
-      if (night) ui.editSleep(night.id);
-      else ui.newSleep({ kind: 'night' });
-      return;
+      const end = night?.woke_at ? null : at(date, ASSUME.wake);
+      return ui.fixSleep({ id: night?.id ?? null, kind: 'night', start: at(addDays(date, -1), ASSUME.bed), end });
+    }
+    if (kind === 'log_bed') {
+      // Tonight, from 8:30 p.m. to adjust; the end stays empty while he sleeps.
+      const night = app.sleepsOn(date).find((s) => s.kind === 'night');
+      return ui.fixSleep({ id: night?.id ?? null, kind: 'night', start: at(date, ASSUME.bed), end: null });
     }
     if (date === app.today) {
-      // The Nap card takes today's nap, already filled with the usual times.
+      // The Nap card takes today's nap, already filled with the assumed times, and has "He did not nap".
       await tick();
       document.getElementById('nap-card')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
       return;
     }
-    // Tapped on a later day: that day's nap, or a new one in its usual window.
+    // Tapped on a later day: that day's nap, or a new one in the assumed window.
     const nap = app.napOn(date);
     if (nap) return ui.editSleep(nap.id);
-    const sched = app.history.schedule(date);
-    const tz = app.settings.time_zone;
-    const times =
-      sched.napStart !== null && sched.napEnd !== null
-        ? {
-            asleep_at: new Date(atMinutes(date, sched.napStart, tz)).toISOString(),
-            woke_at: new Date(atMinutes(date, sched.napEnd, tz)).toISOString()
-          }
-        : {};
-    ui.newSleep({ kind: 'nap', place: sched.daycare ? 'daycare' : 'bed', ...times });
+    const win = app.history.assumedNapWindow(date);
+    if (!win) return ui.newSleep({ kind: 'nap' });
+    ui.fixSleep({ id: null, kind: 'nap', start: at(date, win.start), end: at(date, win.end) });
   }
 
   // Dim red from the routine until morning, for a dark bedroom.

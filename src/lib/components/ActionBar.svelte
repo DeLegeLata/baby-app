@@ -11,23 +11,18 @@
     return min >= 5 * 60 && min < 12 * 60;
   });
 
-  // Last night went unlogged: log it now, from his latest bedtime (as assumed) to now, both editable.
-  function upFromAssumedNight() {
-    const night = app.nightAssumed;
-    if (!night) return;
-    ui.newSleep({
-      kind: 'night',
-      place: 'bed',
-      asleep_at: new Date(night.start).toISOString(),
-      woke_at: new Date().toISOString()
-    });
-  }
+  // Last night went unlogged and it is now past midnight: the usual night buttons, as if it had been logged.
+  const unloggedNight = $derived(
+    app.phase === 'awake' &&
+      app.nightAssumed !== null &&
+      dateKey(app.now, app.settings.time_zone) !== app.nightAssumed.date
+  );
 </script>
 
 <nav class="actions no-print" aria-label="Log sleep">
-  {#if app.phase === 'awake' && app.nightAssumed && morning}
-    <button class="primary" onclick={upFromAssumedNight}>Up for the day</button>
-    <button onclick={() => (ui.asleep = true)}>Fell asleep</button>
+  {#if unloggedNight}
+    <button class={morning ? '' : 'primary'} onclick={() => app.wokeUp()}>Woke up</button>
+    <button class={morning ? 'primary' : ''} onclick={() => app.upForTheDay()}>Up for the day</button>
   {:else if app.phase === 'awake'}
     <!-- Put to bed: into the crib, not asleep yet. Fell asleep: asleep now (the car, the stroller). -->
     <button class="primary" onclick={() => app.putToBed()}>Put to bed</button>
