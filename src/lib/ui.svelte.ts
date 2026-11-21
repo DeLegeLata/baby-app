@@ -6,6 +6,17 @@ export type SleepDraft = { id: string | null; preset: Partial<Sleep> };
 
 export type Tab = 'sleep' | 'habits' | 'bath' | 'growth' | 'history';
 
+const DISMISSED_KEY = 'dismissed-assumptions';
+
+function readDismissed(): string[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(DISMISSED_KEY) ?? '[]');
+    return Array.isArray(list) ? list.filter((x) => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
 class Ui {
   /** the tab at the foot of the screen; the app always opens on Sleep */
   tab = $state<Tab>('sleep');
@@ -20,6 +31,26 @@ class Ui {
   habit = $state<{ id: string | null; kind: 'screen' | 'soother' } | null>(null);
   /** the growth sheet: a new measurement (id null) or one to edit */
   growth = $state<{ id: string | null } | null>(null);
+
+  /**
+   * "Set the real time" notes put away on this phone: the assumed time stands
+   * and nothing is stored, so the learning still never sees it.
+   */
+  dismissed = $state<string[]>(readDismissed());
+
+  dismiss(key: string) {
+    if (this.dismissed.includes(key)) return;
+    this.dismissed = [...this.dismissed, key].slice(-200);
+    try {
+      localStorage.setItem(DISMISSED_KEY, JSON.stringify(this.dismissed));
+    } catch {
+      // Private mode or full storage: it stays put away until the app reloads.
+    }
+  }
+
+  isDismissed(key: string) {
+    return this.dismissed.includes(key);
+  }
 
   /** Edit a sleep; `preset` fills in fields it lacks (an assumed wake-up, say), all still adjustable. */
   editSleep(id: string, preset: Partial<Sleep> = {}) {

@@ -8,6 +8,7 @@
   import { KIND_LABEL, MOODS, MOOD_LABEL, SLEEP_KINDS } from '../model';
   import { netSleepMinutes, wakingMinutes } from '../engine';
   import ActivityPicker from './ActivityPicker.svelte';
+  import AssumedNote from './AssumedNote.svelte';
 
   const tz = $derived(app.settings.time_zone);
   const at = (ms: number) => clockAt(ms, tz);
@@ -59,35 +60,42 @@
 
 <section class="card status" aria-live="polite">
   {#each app.unfinished as u (u.sleep.id)}
-    <p class="banner">
+    <AssumedNote
+      key="end:{u.sleep.id}"
+      banner
+      onfix={() => ui.fixSleep({ id: u.sleep.id, kind: u.sleep.kind, start: 0, end: u.end })}
+    >
       {tidy(
         `${KIND_LABEL[u.sleep.kind]} from ${dayLabel(Date.parse(u.sleep.asleep_at ?? u.sleep.in_bed_at!), tz)}, ${at(
           Date.parse(u.sleep.asleep_at ?? u.sleep.in_bed_at!)
         )}, was never marked over. Taken as over at ${at(u.end)}.`
       )}
-      <button class="primary" onclick={() => ui.fixSleep({ id: u.sleep.id, kind: u.sleep.kind, start: 0, end: u.end })}>
-        Set the real time
-      </button>
-    </p>
+    </AssumedNote>
   {/each}
   {#if napNow}
     <p class="muted">Nap (assumed)</p>
     <p class="big">Asleep {dur((app.now - napNow.start) / 60_000)}</p>
     <p class="muted">{tidy(`Since ${at(napNow.start)}, up about ${at(napNow.end)}.`)}</p>
-    <p class="muted">
-      No nap is logged, so a nap is assumed. If he is not napping, tap "He did not nap" on the
-      {app.todaySchedule.daycare ? 'Daycare' : 'Nap'} card.
-    </p>
-    <button onclick={() => ui.fixSleep({ id: null, kind: 'nap', start: napNow.start, end: null })}>
-      Set when he really went down
-    </button>
+    <AssumedNote
+      key="nap:{app.today}"
+      label="Set when he really went down"
+      onfix={() => ui.fixSleep({ id: null, kind: 'nap', start: napNow.start, end: null })}
+    >
+      <span class="muted">
+        No nap is logged, so a nap is assumed. If he is not napping, tap "He did not nap" on the
+        {app.todaySchedule.daycare ? 'Daycare' : 'Nap'} card.
+      </span>
+    </AssumedNote>
   {:else if nightNow}
     <p class="muted">Asleep for the night (assumed)</p>
     <p class="big">Asleep {dur((app.now - nightNow.start) / 60_000)}</p>
-    <p class="muted">Not logged, so taken as asleep since {tidy(`${at(nightNow.start)}.`)}</p>
-    <button onclick={() => ui.fixSleep({ id: null, kind: 'night', start: nightNow.start, end: null })}>
-      Set when he really fell asleep
-    </button>
+    <AssumedNote
+      key="night:{nightNow.date}"
+      label="Set when he really fell asleep"
+      onfix={() => ui.fixSleep({ id: null, kind: 'night', start: nightNow.start, end: null })}
+    >
+      <span class="muted">Not logged, so taken as asleep since {tidy(`${at(nightNow.start)}.`)}</span>
+    </AssumedNote>
   {:else if app.phase === 'awake'}
     <p class="muted">Awake</p>
     <p class="big">
@@ -97,8 +105,13 @@
       <p class="muted">since {at(app.lastUp.at)}</p>
       {#if app.lastUp.assumed}
         {@const fix = app.lastUp.fix}
-        <p class="muted">{app.lastUp.assumed}</p>
-        {#if fix}<button onclick={() => ui.fixSleep(fix)}>Set the real time</button>{/if}
+        {#if fix}
+          <AssumedNote key="up:{fix.id ?? fix.kind}:{app.lastUp.at}" onfix={() => ui.fixSleep(fix)}>
+            <span class="muted">{app.lastUp.assumed}</span>
+          </AssumedNote>
+        {:else}
+          <p class="muted">{app.lastUp.assumed}</p>
+        {/if}
       {/if}
     {/if}
   {:else if app.phase === 'in_bed' && cur}
