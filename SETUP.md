@@ -338,3 +338,40 @@ version is published, or sync stops with a message saying so.
   rest. Until the SQL step has added the table, the pull skips it, and a
   measurement waiting to go up shows the "run the SQL" message.
 
+
+## The baby
+
+The two names at the top switch the whole app between the boys. The one not on
+screen shows what needs a look there: red for now (a feed due, nap time, a bath
+missed), amber for soon (within 15 minutes), blue for a timer running (a screen,
+the soother, nursing). Tapping it opens the tab that thing is on.
+
+His screens are Sleep, Feed, History and Growth (no screens, soother or bath).
+His rows carry his own `child_id` (his row in `babies`, role `baby`); everything
+else stays the toddler's. The logic is all in `src/lib/baby.ts`, with its tests in
+`baby.test.ts`.
+
+- **Nap windows (after Huckleberry's SweetSpot).** From the moment he wakes, the
+  next nap is due after the awake stretch normal at his age (Huckleberry's age
+  guides: about 45 min to 1 h 45 min at 2 months), shortest after the night and
+  longest before bed, sooner after a short nap. Once he has 4 good naps in a week
+  (asleep within 20 minutes of going down, 40 minutes or more), the window moves
+  up to 20% toward his own pattern. The window is 10 minutes either side of the
+  target; "Why this time?" shows the working. Bedtime takes over in the evening.
+- **Feeds.** The clock counts from the start of the last feed, as Huckleberry and
+  the AAP do. The next feed is due after his usual daytime gap (start to start,
+  from his last 4 days once there are 4 gaps) or the middle of the normal range
+  for his age. Nursing then a bottle within 45 minutes is one feed. From 10 p.m.
+  to 7 a.m., and while he is down for the night, there is no due time.
+- **Nudges.** `baby_feed` when a feed falls due (7 a.m. to 10 p.m. only) and
+  `baby_nap` 10 minutes before his nap or bedtime window opens. Each moves with
+  every feed or sleep logged; the `replan_reminder` trigger lets a moved one go
+  out again the same day.
+- **Fussy button.** One tap is a `habits` row of kind `fussy`. After 3 in a week
+  the card says how many came after an overlong stretch awake, with a feed due,
+  or in the evening.
+- **No assumed times for him.** If he has been up more than twice the longest
+  normal stretch, the card asks for the missing sleep instead.
+
+Supabase needs the `feeds` table, the widened checks and his `babies` row: they
+are in `supabase/toddler.sql` (run before publishing any change that needs them).

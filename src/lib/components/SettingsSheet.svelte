@@ -14,6 +14,8 @@
   let draft = $state<AppSettings>($state.snapshot(app.settings));
   let name = $state('');
   let birth = $state('');
+  let babyName = $state('');
+  let babyBirth = $state('');
   let error = $state('');
   let pushBusy = $state(false);
   let pushMessage = $state('');
@@ -24,6 +26,8 @@
         draft = $state.snapshot(app.settings);
         name = app.child.name;
         birth = app.child.birth_at ? app.child.birth_at.slice(0, 10) : '';
+        babyName = app.baby.name;
+        babyBirth = app.baby.birth_at ? app.baby.birth_at.slice(0, 10) : '';
         error = '';
         pushMessage = '';
         void app.refreshPush();
@@ -63,6 +67,7 @@
     await app.saveSettings(parsed.data);
     // Noon UTC keeps the date the same in any Canadian time zone.
     await app.saveChild({ name: name.trim() || 'Toddler', birth_at: birth ? `${birth}T12:00:00.000Z` : null });
+    await app.saveBaby({ name: babyName.trim() || 'Baby', birth_at: babyBirth ? `${babyBirth}T12:00:00.000Z` : null });
     ui.settings = false;
   }
 
@@ -124,6 +129,22 @@
     <button class="ghost" onclick={() => (ui.settings = false)}>Close</button>
   </div>
 
+  <h3 style="margin-top: 8px">The baby</h3>
+  <div class="grid2">
+    <div>
+      <label for="baby-name">Name</label>
+      <input id="baby-name" bind:value={babyName} autocomplete="off" />
+    </div>
+    <div>
+      <label for="baby-birth">Born</label>
+      <input id="baby-birth" type="date" bind:value={babyBirth} />
+    </div>
+  </div>
+  <p class="muted">His age sets his nap windows, bedtime and feed timing. Born early? Use his due date instead.</p>
+
+  <hr class="soft" />
+  <h3>The toddler</h3>
+  <p class="muted">The schedule, bedtime, bath and starting points below are his. Reminders cover both boys.</p>
   <div class="grid2">
     <div>
       <label for="child-name">Name</label>

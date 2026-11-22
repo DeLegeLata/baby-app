@@ -9,7 +9,9 @@ export type SleepKind = 'night' | 'nap' | 'catnap';
 export const SLEEP_KINDS: SleepKind[] = ['night', 'nap', 'catnap'];
 
 export const PLACES = ['bed', 'daycare', 'car', 'stroller', 'parents_bed', 'other'] as const;
-export type Place = (typeof PLACES)[number];
+/** The baby's places: no daycare, and held (in arms or a carrier), where a newborn often naps. */
+export const BABY_PLACES = ['bed', 'arms', 'stroller', 'car', 'parents_bed', 'other'] as const;
+export type Place = (typeof PLACES)[number] | (typeof BABY_PLACES)[number];
 
 export const MOODS = ['happy', 'fine', 'grumpy'] as const;
 export type Mood = (typeof MOODS)[number];
@@ -50,6 +52,7 @@ export const PLACE_LABEL: Record<Place, string> = {
   car: 'Car',
   stroller: 'Stroller',
   parents_bed: "Our bed",
+  arms: 'Held or carrier',
   other: 'Other'
 };
 export const MOOD_LABEL: Record<Mood, string> = { happy: 'Happy', fine: 'Fine', grumpy: 'Grumpy' };
@@ -99,7 +102,7 @@ export type Sleep = SyncFields & {
  * it runs), and the weaning plan's stage changes: a 'wean' row moves the plan to
  * `stage` at start_at, and stage 0 stops it.
  */
-export type HabitKind = 'screen' | 'soother' | 'wean';
+export type HabitKind = 'screen' | 'soother' | 'wean' | 'fussy';
 
 export type Habit = SyncFields & {
   id: string;
@@ -116,6 +119,58 @@ export type Bath = SyncFields & {
   at: string;
   note: string | null;
 };
+
+/**
+ * One of the baby's feeds. Nursing keeps seconds per side; while its timer runs,
+ * `side` is the breast in use since `side_since` (both null while paused), and
+ * `end_at` stays null until the feed is done. A bottle has its millilitres and
+ * whether it held breast milk or formula. Nursing then a top-up bottle are two
+ * rows; the app counts them as one feed when they come close together.
+ */
+export type FeedMethod = 'breast' | 'bottle';
+export type Side = 'left' | 'right';
+export type Milk = 'breast' | 'formula';
+
+export type Feed = SyncFields & {
+  id: string;
+  method: FeedMethod;
+  start_at: string;
+  end_at: string | null;
+  left_sec: number;
+  right_sec: number;
+  side: Side | null;
+  side_since: string | null;
+  /** the breast he was on last, so the next feed can start on the other */
+  last_side: Side | null;
+  bottle_ml: number | null;
+  milk: Milk | null;
+  note: string | null;
+};
+
+export const SIDE_LABEL: Record<Side, string> = { left: 'Left', right: 'Right' };
+export const MILK_LABEL: Record<Milk, string> = { breast: 'Breast milk', formula: 'Formula' };
+
+export const FEED_COLUMNS = [
+  'id',
+  'household_id',
+  'child_id',
+  'method',
+  'start_at',
+  'end_at',
+  'left_sec',
+  'right_sec',
+  'side',
+  'side_since',
+  'last_side',
+  'bottle_ml',
+  'milk',
+  'note',
+  'logged_by',
+  'rev',
+  'updated_at',
+  'deleted_at',
+  'schema_version'
+] as const;
 
 /** His weight and height on a date. Either can be missing; grams and millimetres keep them whole. */
 export type Growth = SyncFields & {

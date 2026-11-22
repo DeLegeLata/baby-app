@@ -3,14 +3,23 @@
   import { app } from '../state.svelte';
   import { ui } from '../ui.svelte';
   import { guessKind } from '../engine';
-  import { KIND_LABEL, PLACES, PLACE_LABEL, SLEEP_KINDS, type Place, type SleepKind } from '../model';
+  import { babyGuessKind } from '../baby';
+  import { BABY_PLACES, KIND_LABEL, PLACES, PLACE_LABEL, SLEEP_KINDS, type Place, type SleepKind } from '../model';
+
+  // The same sheet for the baby: held is his usual place outside the crib.
+  const baby = $derived(ui.babyAsleep);
+  const places = $derived<readonly Place[]>(baby ? BABY_PLACES : PLACES);
 
   let dialog = $state<HTMLDialogElement | null>(null);
   let kind = $state<SleepKind>('nap');
   let place = $state<Place | null>(null);
 
   $effect(() => {
-    if (ui.asleep) {
+    if (ui.babyAsleep) {
+      kind = babyGuessKind(app.babyInput, Date.now());
+      place = 'arms';
+      dialog?.showModal();
+    } else if (ui.asleep) {
       kind = guessKind(app.input, 'asleep', Date.now());
       place = kind === 'catnap' ? 'car' : 'bed';
       dialog?.showModal();
@@ -20,20 +29,27 @@
   });
 
   async function now() {
-    await app.fellAsleep(kind, place ?? undefined);
+    if (baby) await app.babyFellAsleep(kind, place ?? undefined);
+    else await app.fellAsleep(kind, place ?? undefined);
+    shut();
+  }
+
+  function shut() {
     ui.asleep = false;
+    ui.babyAsleep = false;
   }
 
   function earlier() {
-    ui.asleep = false;
-    ui.newSleep({ kind, place, asleep_at: new Date().toISOString() });
+    const forBaby = baby;
+    shut();
+    ui.newSleep({ kind, place, asleep_at: new Date().toISOString() }, forBaby);
   }
 </script>
 
-<dialog bind:this={dialog} onclose={() => (ui.asleep = false)}>
+<dialog bind:this={dialog} onclose={shut}>
   <div class="spread">
     <h3>Fell asleep</h3>
-    <button class="ghost" onclick={() => (ui.asleep = false)}>Close</button>
+    <button class="ghost" onclick={shut}>Close</button>
   </div>
 
   <label for="asleep-kind">Kind</label>
@@ -45,7 +61,7 @@
 
   <label for="asleep-place">Where</label>
   <div class="chips" id="asleep-place" role="group">
-    {#each PLACES as p}
+    {#each places as p}
       <button aria-pressed={place === p} onclick={() => (place = place === p ? null : p)}>{PLACE_LABEL[p]}</button>
     {/each}
   </div>

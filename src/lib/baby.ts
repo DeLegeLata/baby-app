@@ -1,0 +1,775 @@
+// The baby: when his next nap or bedtime should be, when his next feed is due,
+// what his fussy spells line up with, and what needs a parent now.
+//
+// Sleep follows Huckleberry's approach (SweetSpot): the stretch a baby his age
+// can stay awake, shortest after the night and longest before bed, nudged by
+// his own good naps. The numbers are Huckleberry's published age guides
+// (huckleberrycare.com, read 2026-11-21): 1 month 30-90 min awake, 2 months
+// 45 min-1.75 h with 4-5 naps, 5-6 h of day sleep and a late bedtime, 3 months
+// 1-2 h, 5-6 months 2-3 h, 10 months 3-3.75 h, 12 months 3.25-4 h.
+//
+// Feeds count from the START of the last feed, as Huckleberry's "last fed"
+// clock and the AAP and La Leche League's "every 2-3 hours" do
+// (research/02-newborn-care-guidance.md, section 1a).
+//
+// Pure functions over plain rows, so the tests can drive the clock.
+import { netSleepMinutes, startMs, type SleepLike } from './engine';
+import type { Feed, Side } from './model';
+import { DAY_MIN, HOUR, MINUTE, addDays, atMinutes, dateKey, minutesOf, toMs, type DateKey } from './time';
+
+// --- Age ---------------------------------------------------------------------------------
+
+export type AgeNorms = {
+  ageDays: number;
+  label: string;
+  /** shortest and longest normal stretch awake, minutes */
+  wake: [number, number];
+  naps: [number, number];
+  /** goal daytime sleep in hours; null while it still varies (under 2 months) */
+  daySleepH: [number, number] | null;
+  totalSleepH: number;
+  /** the usual bedtime range, minutes past midnight */
+  bed: [number, number];
+  /** a nap when nothing better is known, minutes */
+  napLen: number;
+  /** a nap longer than this is worth ending gently, minutes (Huckleberry: about 2 h from 2 months) */
+  napCap: number;
+  /** a daytime feed gap, start to start, minutes */
+  feedGap: [number, number];
+  /** a usual bottle, mL */
+  bottleMl: [number, number];
+};
+
+type Band = Omit<AgeNorms, 'ageDays' | 'feedGap' | 'bottleMl'> & { from: number };
+
+// Bands start at the age in days Huckleberry's guide for that age starts.
+const BANDS: Band[] = [
+  { from: 0, label: 'newborn', wake: [30, 60], naps: [4, 6], daySleepH: null, totalSleepH: 15.5, bed: [20 * 60 + 30, 23 * 60], napLen: 60, napCap: 180 },
+  { from: 28, label: '1 month', wake: [30, 90], naps: [4, 6], daySleepH: null, totalSleepH: 15.5, bed: [20 * 60 + 30, 23 * 60], napLen: 60, napCap: 150 },
+  { from: 56, label: '2 months', wake: [45, 105], naps: [4, 5], daySleepH: [5, 6], totalSleepH: 15.5, bed: [20 * 60, 22 * 60], napLen: 75, napCap: 120 },
+  { from: 91, label: '3 months', wake: [60, 120], naps: [4, 5], daySleepH: [4, 5], totalSleepH: 15, bed: [19 * 60 + 30, 21 * 60], napLen: 70, napCap: 120 },
+  { from: 122, label: '4 months', wake: [75, 150], naps: [3, 4], daySleepH: [3.5, 4.5], totalSleepH: 14.5, bed: [19 * 60, 20 * 60 + 30], napLen: 70, napCap: 120 },
+  { from: 152, label: '5 months', wake: [120, 180], naps: [3, 4], daySleepH: [2.5, 3.5], totalSleepH: 14.5, bed: [19 * 60, 20 * 60], napLen: 60, napCap: 120 },
+  { from: 183, label: '6 months', wake: [120, 180], naps: [3, 3], daySleepH: [2.5, 3.5], totalSleepH: 14, bed: [18 * 60 + 45, 20 * 60], napLen: 60, napCap: 120 },
+  { from: 213, label: '7 months', wake: [135, 195], naps: [2, 3], daySleepH: [2.5, 3.5], totalSleepH: 14, bed: [18 * 60 + 45, 20 * 60], napLen: 75, napCap: 120 },
+  { from: 244, label: '8 months', wake: [150, 210], naps: [2, 3], daySleepH: [2, 3], totalSleepH: 14, bed: [18 * 60 + 45, 20 * 60], napLen: 75, napCap: 120 },
+  { from: 304, label: '10 months', wake: [180, 225], naps: [2, 2], daySleepH: [2, 3], totalSleepH: 13.5, bed: [18 * 60 + 30, 19 * 60 + 45], napLen: 75, napCap: 120 },
+  { from: 365, label: '12 months', wake: [195, 240], naps: [2, 2], daySleepH: [2, 3], totalSleepH: 13.25, bed: [18 * 60 + 45, 20 * 60], napLen: 75, napCap: 120 }
+];
+
+export function ageDays(birth_at: string | null, now: number): number | null {
+  if (!birth_at) return null;
+  return Math.max(0, Math.floor((now - toMs(birth_at)) / (DAY_MIN * MINUTE)));
+}
+
+/**
+ * What is normal at his age. The awake stretch moves smoothly from one age
+ * band to the next rather than jumping on the day a month turns.
+ */
+export function ageNorms(days: number | null): AgeNorms {
+  const d = days ?? 60;
+  let i = BANDS.length - 1;
+  while (i > 0 && BANDS[i].from > d) i--;
+  const band = BANDS[i];
+  const next = BANDS[i + 1];
+  let wake = band.wake;
+  if (next) {
+    const f = (d - band.from) / (next.from - band.from);
+    wake = [band.wake[0] + (next.wake[0] - band.wake[0]) * f, band.wake[1] + (next.wake[1] - band.wake[1]) * f];
+  }
+  const feedGap: [number, number] = d < 28 ? [120, 180] : d < 91 ? [150, 210] : d < 183 ? [180, 240] : [180, 270];
+  const bottleMl: [number, number] = d < 28 ? [60, 90] : d < 56 ? [90, 120] : d < 122 ? [120, 150] : d < 183 ? [120, 180] : [180, 240];
+  const { from: _from, ...rest } = band;
+  // Said as his age ("7 weeks"), not the band's ("1 month"), so it reads as being about him.
+  return { ...rest, label: days === null ? rest.label : ageLabelOf(d), ageDays: d, wake: [Math.round(wake[0]), Math.round(wake[1])], feedGap, bottleMl };
+}
+
+/** "7 weeks", "3 months" */
+export function ageLabelOf(days: number | null): string {
+  if (days === null) return 'age not set';
+  if (days < 14) return `${days} days`;
+  if (days < 91) return `${Math.floor(days / 7)} weeks`;
+  return `${Math.floor(days / 30.44)} months`;
+}
+
+// --- Where he is now ------------------------------------------------------------------------
+
+export type BabyInput = {
+  /** his sleeps only */
+  sleeps: SleepLike[];
+  feeds: FeedLike[];
+  /** fussy-spell taps */
+  fussy: { start_at: string; deleted_at: string | null }[];
+  birth_at: string | null;
+  timeZone: string;
+  now: number;
+};
+
+export type FeedLike = Pick<
+  Feed,
+  | 'id'
+  | 'method'
+  | 'start_at'
+  | 'end_at'
+  | 'left_sec'
+  | 'right_sec'
+  | 'side'
+  | 'side_since'
+  | 'last_side'
+  | 'bottle_ml'
+  | 'milk'
+  | 'deleted_at'
+>;
+
+/** A sleep left running longer than this is taken as forgotten, not as still going. */
+const STALE_OPEN_H = { night: 16, nap: 5 };
+
+function liveSleeps(sleeps: SleepLike[]): SleepLike[] {
+  return sleeps.filter((s) => !s.deleted_at && startMs(s) !== null).sort((a, b) => startMs(a)! - startMs(b)!);
+}
+
+const isNight = (s: SleepLike) => s.kind === 'night';
+
+export type BabyNow =
+  | { state: 'unknown' }
+  | { state: 'awake'; since: number }
+  | { state: 'settling'; sleep: SleepLike; since: number }
+  | { state: 'asleep'; sleep: SleepLike; since: number }
+  | { state: 'waking'; sleep: SleepLike; since: number };
+
+/** The open sleep, unless it has run so long it was surely forgotten. */
+export function openSleep(input: BabyInput): SleepLike | null {
+  const open = liveSleeps(input.sleeps).filter((s) => !s.woke_at);
+  const last = open.at(-1);
+  if (!last) return null;
+  const limit = (isNight(last) ? STALE_OPEN_H.night : STALE_OPEN_H.nap) * HOUR;
+  return input.now - startMs(last)! <= limit ? last : null;
+}
+
+/** Open sleeps that ran past believable: each wants its real wake time. */
+export function forgotten(input: BabyInput): SleepLike[] {
+  const open = openSleep(input);
+  return liveSleeps(input.sleeps).filter(
+    (s) => !s.woke_at && s !== open && input.now - startMs(s)! < 3 * DAY_MIN * MINUTE
+  );
+}
+
+export function babyNow(input: BabyInput): BabyNow {
+  const open = openSleep(input);
+  if (open) {
+    const waking = open.wakings?.find((w) => !w.end);
+    if (waking) return { state: 'waking', sleep: open, since: toMs(waking.start) };
+    if (!open.asleep_at) return { state: 'settling', sleep: open, since: toMs(open.in_bed_at!) };
+    return { state: 'asleep', sleep: open, since: toMs(open.asleep_at) };
+  }
+  const ends = liveSleeps(input.sleeps)
+    .map((s) => (s.woke_at ? toMs(s.woke_at) : null))
+    .filter((t): t is number => t !== null && t <= input.now);
+  if (!ends.length) return { state: 'unknown' };
+  return { state: 'awake', since: Math.max(...ends) };
+}
+
+/**
+ * When his day began: the end of the latest night, if it ended within the last
+ * 20 hours; otherwise 5 a.m. today.
+ */
+export function dayStart(input: BabyInput): number {
+  const nights = liveSleeps(input.sleeps).filter((s) => isNight(s) && s.woke_at && toMs(s.woke_at) <= input.now);
+  const last = nights.at(-1);
+  if (last && input.now - toMs(last.woke_at!) < 20 * HOUR) return toMs(last.woke_at!);
+  const tz = input.timeZone;
+  const today = dateKey(input.now, tz);
+  const five = atMinutes(today, 5 * 60, tz);
+  return five <= input.now ? five : atMinutes(addDays(today, -1), 5 * 60, tz);
+}
+
+/** Today's naps (not the night), earliest first, the open one included. */
+export function napsToday(input: BabyInput): SleepLike[] {
+  const from = dayStart(input);
+  return liveSleeps(input.sleeps).filter((s) => !isNight(s) && startMs(s)! >= from && startMs(s)! <= input.now);
+}
+
+export const napMinutes = (s: SleepLike, now: number) => netSleepMinutes(s, now);
+
+/** His usual nap over the last week, from naps of 20 minutes or more; null with fewer than three. */
+export function usualNap(input: BabyInput, norms: AgeNorms): number | null {
+  const from = input.now - 7 * DAY_MIN * MINUTE;
+  const lens = liveSleeps(input.sleeps)
+    .filter((s) => !isNight(s) && s.woke_at && s.asleep_at && toMs(s.asleep_at) >= from)
+    .map((s) => netSleepMinutes(s, input.now))
+    .filter((m) => m >= 20);
+  if (lens.length < 3) return null;
+  return Math.min(norms.napCap, Math.round(median(lens)!));
+}
+
+function median(xs: number[]): number | null {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+}
+
+const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
+const round5 = (ms: number) => Math.round(ms / (5 * MINUTE)) * 5 * MINUTE;
+
+// --- The next nap or bedtime (the sweet spot) -------------------------------------------------
+
+/** A nap this short means the next stretch awake comes sooner (Huckleberry). */
+export const SHORT_NAP_MIN = 40;
+
+/**
+ * The stretch awake before nap number `napsDone + 1`, from the age range: about
+ * the middle of it before the first nap of a young baby (the low end once he is
+ * older), rising through the day. Shorter after a short nap, a little longer
+ * after a long one.
+ */
+export function napWindow(norms: AgeNorms, napsDone: number, prevNapMin: number | null): number {
+  const [lo, hi] = norms.wake;
+  const first = norms.ageDays < 140 ? 0.5 : 0.15;
+  const expected = Math.round((norms.naps[0] + norms.naps[1]) / 2);
+  const f = expected <= 1 ? first : first + (0.75 - first) * Math.min(1, napsDone / (expected - 1));
+  let w = lo + (hi - lo) * f;
+  if (prevNapMin !== null && prevNapMin < SHORT_NAP_MIN) w *= 0.85;
+  else if (prevNapMin !== null && prevNapMin >= 120) w *= 1.1;
+  return clamp(w, lo, hi);
+}
+
+/** The stretch before bed: the longest of the day, a little less after a short last nap. */
+export function bedWindow(norms: AgeNorms, prevNapMin: number | null): number {
+  const [lo, hi] = norms.wake;
+  return clamp(prevNapMin !== null && prevNapMin < SHORT_NAP_MIN ? hi * 0.9 : hi, lo, hi);
+}
+
+export type Learned = {
+  /** his good naps came this much later (>1) or sooner (<1) than the age guide; 1 until he has four */
+  factor: number;
+  goodNaps: number;
+};
+
+/**
+ * What his own good naps say. A good nap: he fell asleep within 20 minutes of
+ * going down (or nobody logged the put-down) and slept at least 40 minutes.
+ * Its awake stretch is compared with what the age guide gave for that slot.
+ */
+export function learnWindows(input: BabyInput): Learned {
+  const from = input.now - 7 * DAY_MIN * MINUTE;
+  const all = liveSleeps(input.sleeps).filter((s) => s.woke_at);
+  const ratios: number[] = [];
+  for (let i = 1; i < all.length; i++) {
+    const s = all[i];
+    if (isNight(s) || !s.asleep_at || toMs(s.asleep_at) < from) continue;
+    const prev = all[i - 1];
+    const awakeMin = (toMs(s.asleep_at) - toMs(prev.woke_at!)) / MINUTE;
+    if (awakeMin < 15 || awakeMin > 6 * 60) continue;
+    const settle = s.in_bed_at ? (toMs(s.asleep_at) - toMs(s.in_bed_at)) / MINUTE : 0;
+    if (settle > 20 || netSleepMinutes(s, input.now) < SHORT_NAP_MIN) continue;
+    const norms = ageNorms(ageDays(input.birth_at, toMs(s.asleep_at)));
+    const sub: BabyInput = { ...input, now: toMs(s.asleep_at) - MINUTE };
+    const done = napsToday(sub).filter((n) => n.woke_at).length;
+    const prevNap = isNight(prev) ? null : netSleepMinutes(prev, input.now);
+    ratios.push(awakeMin / napWindow(norms, done, prevNap));
+  }
+  if (ratios.length < 4) return { factor: 1, goodNaps: ratios.length };
+  return { factor: clamp(median(ratios)!, 0.85, 1.2), goodNaps: ratios.length };
+}
+
+export type NextSleep = {
+  kind: 'nap' | 'bed';
+  /** the best time to be asleep, and the window around it */
+  target: number;
+  start: number;
+  end: number;
+  awakeSince: number;
+  /** the awake stretch the target allows, minutes */
+  windowMin: number;
+  napsDone: number;
+  /** a short bridging nap: the day's naps are done but bedtime is too far off */
+  bridge: boolean;
+  status: 'later' | 'soon' | 'now' | 'past';
+  /** up more than twice the longest normal stretch: a sleep most likely went unlogged */
+  stale: boolean;
+  reasons: string[];
+};
+
+/** The window runs from 10 minutes before the target to 10 after. */
+const WINDOW_HALF = 10 * MINUTE;
+/** "Soon" from this long before the window opens. */
+export const SOON_MIN = 15;
+
+function statusOf(start: number, end: number, now: number): NextSleep['status'] {
+  if (now < start - SOON_MIN * MINUTE) return 'later';
+  if (now < start) return 'soon';
+  if (now <= end) return 'now';
+  return 'past';
+}
+
+/** The evening his day belongs to: before 5 a.m. still counts as the evening before. */
+function eveningOf(at: number, tz: string): DateKey {
+  return dateKey(at - 5 * HOUR, tz);
+}
+
+function decide(
+  input: BabyInput,
+  norms: AgeNorms,
+  learned: Learned,
+  awakeSince: number,
+  napsDone: number,
+  prevNapMin: number | null
+): Omit<NextSleep, 'status' | 'reasons' | 'start' | 'end' | 'stale'> {
+  const tz = input.timeZone;
+  const napMin = clamp(napWindow(norms, napsDone, prevNapMin) * learned.factor, norms.wake[0], norms.wake[1]);
+  const bedMin = clamp(bedWindow(norms, prevNapMin) * learned.factor, norms.wake[0], norms.wake[1]);
+  const napT = awakeSince + napMin * MINUTE;
+  const bedT = awakeSince + bedMin * MINUTE;
+  const evening = eveningOf(awakeSince, tz);
+  const bedEarliest = atMinutes(evening, norms.bed[0], tz);
+  let kind: 'nap' | 'bed' = 'nap';
+  // A nap that could not even fit a 30-minute catnap before the earliest bedtime is bedtime.
+  if (napT + 30 * MINUTE > bedEarliest) kind = 'bed';
+  else if (napsDone >= norms.naps[0] && bedT >= bedEarliest - 30 * MINUTE) kind = 'bed';
+  const windowMin = kind === 'bed' ? bedMin : napMin;
+  return {
+    kind,
+    target: round5(kind === 'bed' ? bedT : napT),
+    awakeSince,
+    windowMin: Math.round(windowMin),
+    napsDone,
+    bridge: kind === 'nap' && napsDone >= norms.naps[1]
+  };
+}
+
+/** The next nap or bedtime while he is up; null while he sleeps or before anything is logged. */
+export function nextSleep(input: BabyInput, now: BabyNow = babyNow(input)): NextSleep | null {
+  if (now.state !== 'awake') return null;
+  const norms = ageNorms(ageDays(input.birth_at, input.now));
+  const learned = learnWindows(input);
+  const naps = napsToday(input).filter((s) => s.woke_at);
+  const last = liveSleeps(input.sleeps)
+    .filter((s) => s.woke_at && toMs(s.woke_at) <= input.now)
+    .at(-1);
+  const prevNapMin = last && !isNight(last) ? netSleepMinutes(last, input.now) : null;
+  const d = decide(input, norms, learned, now.since, naps.length, prevNapMin);
+  const start = d.target - WINDOW_HALF;
+  const end = d.target + WINDOW_HALF;
+  const stale = input.now - now.since > 2 * norms.wake[1] * MINUTE;
+  return { ...d, start, end, status: statusOf(start, end, input.now), stale, reasons: reasonsFor(d, norms, learned, prevNapMin) };
+}
+
+function reasonsFor(
+  d: Omit<NextSleep, 'status' | 'reasons' | 'start' | 'end' | 'stale'>,
+  norms: AgeNorms,
+  learned: Learned,
+  prevNapMin: number | null
+): string[] {
+  const fmt = (m: number) => (m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ` ${String(Math.round(m % 60)).padStart(2, '0')} min` : ''}` : `${Math.round(m)} min`);
+  const out = [
+    `At ${norms.label}, babies can usually stay awake ${fmt(norms.wake[0])} to ${fmt(norms.wake[1])} at a time (Huckleberry's age guide), shortest in the morning and longest before bed.`
+  ];
+  if (d.kind === 'bed') out.push(`Bedtime gets the longest stretch, ${fmt(d.windowMin)}.`);
+  else if (d.napsDone === 0) out.push(`The first stretch after the night is one of the shortest: ${fmt(d.windowMin)}.`);
+  else out.push(`Before nap ${d.napsDone + 1}, ${fmt(d.windowMin)}.`);
+  if (prevNapMin !== null && prevNapMin < SHORT_NAP_MIN) out.push(`His last nap was short (${fmt(prevNapMin)}), so this comes a little sooner.`);
+  if (learned.factor !== 1) {
+    out.push(
+      `His last ${learned.goodNaps} good naps came ${learned.factor > 1 ? 'after longer' : 'after shorter'} stretches than the guide, so it is moved ${Math.round(Math.abs(learned.factor - 1) * 100)}% ${learned.factor > 1 ? 'later' : 'sooner'}.`
+    );
+  } else if (learned.goodNaps < 4) {
+    out.push(`It goes by his age alone until he has 4 good naps logged in a week (a good nap: asleep within 20 minutes, 40 minutes or more). ${learned.goodNaps} so far.`);
+  }
+  out.push(`At ${norms.label}, ${norms.naps[0]} to ${norms.naps[1]} naps a day and a bedtime between ${clockOf(norms.bed[0])} and ${clockOf(norms.bed[1])} are usual.`);
+  if (d.bridge) out.push('He has had the day\'s naps but bedtime is still a way off, so a short catnap (about 30 minutes) bridges the gap.');
+  return out;
+}
+
+function clockOf(min: number): string {
+  const h = Math.floor(min / 60) % 24;
+  const m = String(min % 60).padStart(2, '0');
+  return `${h % 12 === 0 ? 12 : h % 12}:${m} ${h < 12 ? 'a.m.' : 'p.m.'}`;
+}
+
+export type DayPlan = {
+  /** naps still to come today, as predicted */
+  naps: { start: number; end: number; bridge: boolean }[];
+  bedtime: number | null;
+};
+
+/**
+ * The rest of today, as Huckleberry's schedule view shows it: each nap at its
+ * window, lasting his usual nap, then bedtime.
+ */
+export function planDay(input: BabyInput, now: BabyNow = babyNow(input)): DayPlan {
+  const norms = ageNorms(ageDays(input.birth_at, input.now));
+  const learned = learnWindows(input);
+  const typical = usualNap(input, norms) ?? norms.napLen;
+  let t: number;
+  let done = napsToday(input).filter((s) => s.woke_at).length;
+  let prev: number | null;
+  if (now.state === 'awake') {
+    t = now.since;
+    const last = liveSleeps(input.sleeps)
+      .filter((s) => s.woke_at && toMs(s.woke_at) <= input.now)
+      .at(-1);
+    prev = last && !isNight(last) ? netSleepMinutes(last, input.now) : null;
+  } else if ((now.state === 'asleep' || now.state === 'settling') && !isNight(now.sleep)) {
+    const startAt = startMs(now.sleep)!;
+    t = Math.max(input.now + 5 * MINUTE, startAt + typical * MINUTE);
+    done += 1;
+    prev = (t - startAt) / MINUTE;
+  } else {
+    return { naps: [], bedtime: null };
+  }
+  const naps: DayPlan['naps'] = [];
+  for (let i = 0; i < 8; i++) {
+    const d = decide(input, norms, learned, t, done, prev);
+    if (d.kind === 'bed') return { naps, bedtime: d.target };
+    const len = d.bridge ? 30 : typical;
+    naps.push({ start: d.target, end: d.target + len * MINUTE, bridge: d.bridge });
+    t = d.target + len * MINUTE;
+    done += 1;
+    prev = len;
+  }
+  return { naps, bedtime: null };
+}
+
+/** Night, nap or catnap for a sleep starting at `at`: night once bedtime is near, or before 5 a.m. */
+export function babyGuessKind(input: BabyInput, at: number = input.now): 'night' | 'nap' {
+  const tz = input.timeZone;
+  const norms = ageNorms(ageDays(input.birth_at, at));
+  const min = minutesOf(dateKey(at, tz), at, tz);
+  if (min < 5 * 60) return 'night';
+  if (min >= norms.bed[1] - 30) return 'night';
+  if (min >= norms.bed[0] - 60) {
+    const next = nextSleep({ ...input, now: at });
+    if (!next || next.kind === 'bed') return 'night';
+  }
+  return 'nap';
+}
+
+// --- Today's sleep in numbers --------------------------------------------------------------------
+
+export type SleepTotals = {
+  napCount: number;
+  dayMin: number;
+  /** last night, net of wakings; null if none logged */
+  nightMin: number | null;
+  nightWakings: number;
+  /** every minute asleep in the last 24 hours */
+  last24Min: number;
+  /** when the logging starts, if that is less than 24 hours ago (the total is short of a full day) */
+  loggedFrom: number | null;
+};
+
+export function sleepTotals(input: BabyInput): SleepTotals {
+  const naps = napsToday(input);
+  const dayMin = naps.reduce((sum, s) => sum + netSleepMinutes(s, input.now), 0);
+  const nights = liveSleeps(input.sleeps).filter(isNight);
+  const lastNight = nights.filter((s) => startMs(s)! <= input.now).at(-1);
+  const from = input.now - 24 * HOUR;
+  let last24Min = 0;
+  for (const s of liveSleeps(input.sleeps)) {
+    if (!s.asleep_at) continue;
+    const start = Math.max(toMs(s.asleep_at), from);
+    const end = Math.min(s.woke_at ? toMs(s.woke_at) : input.now, input.now);
+    if (end <= start) continue;
+    const share = (end - start) / Math.max(1, (s.woke_at ? toMs(s.woke_at) : input.now) - toMs(s.asleep_at));
+    last24Min += netSleepMinutes(s, input.now) * Math.min(1, share);
+  }
+  return {
+    napCount: naps.length,
+    dayMin: Math.round(dayMin),
+    nightMin: lastNight && input.now - startMs(lastNight)! < 30 * HOUR ? Math.round(netSleepMinutes(lastNight, input.now)) : null,
+    nightWakings: lastNight ? (lastNight.wakings ?? []).length : 0,
+    last24Min: Math.round(last24Min),
+    loggedFrom: (() => {
+      const first = liveSleeps(input.sleeps)[0];
+      const at = first ? startMs(first)! : null;
+      return at !== null && at > from ? at : null;
+    })()
+  };
+}
+
+// --- Feeds -------------------------------------------------------------------------------------------
+
+/** Seconds on each side, with the running side counted up to now. */
+export function nursingSeconds(f: FeedLike, now: number): { left: number; right: number } {
+  let left = f.left_sec ?? 0;
+  let right = f.right_sec ?? 0;
+  if (f.side && f.side_since && !f.end_at) {
+    const extra = Math.max(0, Math.round((now - toMs(f.side_since)) / 1000));
+    if (f.side === 'left') left += extra;
+    else right += extra;
+  }
+  return { left, right };
+}
+
+export type FeedSession = {
+  start: number;
+  end: number | null;
+  feeds: FeedLike[];
+  ml: number;
+  nurseMin: number;
+};
+
+/** A feed that starts within this long of the last one's start (or 20 minutes of its end) is the same feed: a top-up. */
+const SESSION_JOIN_MIN = 45;
+
+function liveFeeds(feeds: FeedLike[]): FeedLike[] {
+  return feeds.filter((f) => !f.deleted_at).sort((a, b) => toMs(a.start_at) - toMs(b.start_at));
+}
+
+export function feedSessions(feeds: FeedLike[], now: number): FeedSession[] {
+  const out: FeedSession[] = [];
+  for (const f of liveFeeds(feeds)) {
+    const start = toMs(f.start_at);
+    if (start > now) continue;
+    const end = f.end_at ? toMs(f.end_at) : null;
+    const secs = nursingSeconds(f, now);
+    const nurseMin = f.method === 'breast' ? (secs.left + secs.right) / 60 : 0;
+    const ml = f.method === 'bottle' ? (f.bottle_ml ?? 0) : 0;
+    const prev = out.at(-1);
+    const lastStart = prev ? toMs(prev.feeds.at(-1)!.start_at) : 0;
+    if (
+      prev &&
+      (start - lastStart <= SESSION_JOIN_MIN * MINUTE || (prev.end !== null && start - prev.end <= 20 * MINUTE))
+    ) {
+      prev.feeds.push(f);
+      prev.ml += ml;
+      prev.nurseMin += nurseMin;
+      prev.end = end === null || prev.end === null ? null : Math.max(prev.end, end);
+      continue;
+    }
+    out.push({ start, end, feeds: [f], ml, nurseMin });
+  }
+  return out;
+}
+
+/** Feed nudges and the "due" clock rest from 10 p.m. to 7 a.m.: at night he wakes them. */
+export const FEED_DAY = { from: 7 * 60, to: 22 * 60 };
+
+export type FeedStatus = {
+  running: FeedLike | null;
+  last: FeedSession | null;
+  /** when the next feed is due; null at night, while feeding, or before any feed */
+  nextAt: number | null;
+  /** the start-to-start gap used, minutes */
+  gapMin: number;
+  /** his own median gap, or null while it goes by his age */
+  ownGapMin: number | null;
+  status: 'none' | 'feeding' | 'ok' | 'soon' | 'due' | 'overdue' | 'night';
+  lastSide: Side | null;
+  /** the side to start on: the other one */
+  nextSide: Side | null;
+  today: { sessions: number; bottleMl: number; formulaMl: number; breastMilkMl: number; nurseMin: number };
+};
+
+function inFeedDay(at: number, tz: string): boolean {
+  const min = minutesOf(dateKey(at, tz), at, tz);
+  return min >= FEED_DAY.from && min < FEED_DAY.to;
+}
+
+/**
+ * His own usual daytime gap, start to start, from the last four days: the
+ * median of gaps between one and five hours where both feeds fell in the day.
+ * Null with fewer than four.
+ */
+export function ownFeedGap(input: BabyInput): number | null {
+  const tz = input.timeZone;
+  const from = input.now - 4 * DAY_MIN * MINUTE;
+  const sessions = feedSessions(input.feeds, input.now).filter((s) => s.start >= from);
+  const gaps: number[] = [];
+  for (let i = 1; i < sessions.length; i++) {
+    const a = sessions[i - 1].start;
+    const b = sessions[i].start;
+    const gap = (b - a) / MINUTE;
+    if (gap < 60 || gap > 300) continue;
+    if (!inFeedDay(a, tz) || !inFeedDay(b, tz)) continue;
+    gaps.push(gap);
+  }
+  return gaps.length >= 4 ? Math.round(median(gaps)!) : null;
+}
+
+export function feedStatus(input: BabyInput, now: BabyNow = babyNow(input)): FeedStatus {
+  const tz = input.timeZone;
+  const norms = ageNorms(ageDays(input.birth_at, input.now));
+  const feeds = liveFeeds(input.feeds);
+  const running = [...feeds].reverse().find((f) => f.method === 'breast' && !f.end_at && input.now - toMs(f.start_at) < 3 * HOUR) ?? null;
+  const sessions = feedSessions(feeds, input.now);
+  const last = sessions.at(-1) ?? null;
+  const own = ownFeedGap(input);
+  const gapMin = own !== null ? clamp(own, norms.feedGap[0] - 30, norms.feedGap[1] + 30) : Math.round((norms.feedGap[0] + norms.feedGap[1]) / 2);
+
+  const sides = feeds.filter((f) => f.method === 'breast' && f.last_side);
+  const lastSide = sides.at(-1)?.last_side ?? null;
+  const nextSide: Side | null = lastSide === 'left' ? 'right' : lastSide === 'right' ? 'left' : null;
+
+  // Totals run by the calendar day, night feeds after midnight included, as Huckleberry's do.
+  const from = atMinutes(dateKey(input.now, tz), 0, tz);
+  const todays = sessions.filter((s) => s.start >= from);
+  const bottles = feeds.filter((f) => f.method === 'bottle' && toMs(f.start_at) >= from && toMs(f.start_at) <= input.now);
+  const today = {
+    sessions: todays.length,
+    bottleMl: bottles.reduce((s, f) => s + (f.bottle_ml ?? 0), 0),
+    formulaMl: bottles.filter((f) => f.milk === 'formula').reduce((s, f) => s + (f.bottle_ml ?? 0), 0),
+    breastMilkMl: bottles.filter((f) => f.milk !== 'formula').reduce((s, f) => s + (f.bottle_ml ?? 0), 0),
+    nurseMin: Math.round(todays.reduce((s, x) => s + x.nurseMin, 0))
+  };
+
+  const base = { running, last, gapMin, ownGapMin: own, lastSide, nextSide, today };
+  if (running) return { ...base, nextAt: null, status: 'feeding' };
+  if (!last) return { ...base, nextAt: null, status: 'none' };
+  const nightSleep = (now.state === 'asleep' || now.state === 'waking' || now.state === 'settling') && isNight(now.sleep);
+  if (nightSleep || !inFeedDay(input.now, tz)) return { ...base, nextAt: null, status: 'night' };
+  const nextAt = round5(last.start + gapMin * MINUTE);
+  let status: FeedStatus['status'] = 'ok';
+  if (input.now >= nextAt + 30 * MINUTE) status = 'overdue';
+  else if (input.now >= nextAt) status = 'due';
+  else if (input.now >= nextAt - SOON_MIN * MINUTE) status = 'soon';
+  return { ...base, nextAt, status };
+}
+
+// --- Fussy spells -----------------------------------------------------------------------------------
+
+export type FussyInsight = {
+  count: number;
+  /** after a longer stretch awake than is normal at his age */
+  overtired: number;
+  /** a feed was due or overdue */
+  hungry: number;
+  /** late afternoon or evening, when crying normally peaks at 6-8 weeks */
+  evening: number;
+  lines: string[];
+};
+
+/** What the last week's fussy taps line up with. */
+export function fussyInsight(input: BabyInput): FussyInsight {
+  const tz = input.timeZone;
+  const from = input.now - 7 * DAY_MIN * MINUTE;
+  const taps = input.fussy
+    .filter((f) => !f.deleted_at && toMs(f.start_at) >= from && toMs(f.start_at) <= input.now)
+    .map((f) => toMs(f.start_at));
+  let overtired = 0;
+  let hungry = 0;
+  let evening = 0;
+  for (const t of taps) {
+    const at: BabyInput = { ...input, now: t };
+    const state = babyNow(at);
+    const norms = ageNorms(ageDays(input.birth_at, t));
+    if (state.state === 'awake' && (t - state.since) / MINUTE > norms.wake[1]) overtired += 1;
+    const lastFeed = feedSessions(input.feeds, t).at(-1);
+    if (lastFeed && (t - lastFeed.start) / MINUTE >= norms.feedGap[0]) hungry += 1;
+    const hour = minutesOf(dateKey(t, tz), t, tz) / 60;
+    if (hour >= 16 && hour < 23) evening += 1;
+  }
+  const count = taps.length;
+  const norms = ageNorms(ageDays(input.birth_at, input.now));
+  const lines: string[] = [];
+  if (count) {
+    lines.push(`${count} fussy ${count === 1 ? 'spell' : 'spells'} in the last 7 days.`);
+    if (count >= 3) {
+      lines.push(
+        overtired
+          ? `${overtired} came after he had been awake longer than ${norms.wake[1]} minutes, the longest stretch that is normal at ${norms.label}. Catching the nap window earlier should help with these.`
+          : 'None came after an overlong stretch awake, so overtiredness does not look like the cause so far.'
+      );
+      if (hungry) lines.push(`${hungry} came when a feed was due or overdue.`);
+      if (norms.ageDays < 112 && evening)
+        lines.push(`${evening} were between 4 and 11 p.m. Crying normally peaks around 6 to 8 weeks, mostly in the evening, whatever the schedule.`);
+    } else {
+      lines.push('After 3 or more, this shows whether they follow long stretches awake, a feed running late, or the evening.');
+    }
+  }
+  return { count, overtired, hungry, evening, lines };
+}
+
+// --- What needs a parent (the badge on the other child's tab) ---------------------------------------
+
+export type AlertLevel = 'now' | 'soon' | 'on';
+export type Alert = { level: AlertLevel; text: string; tab: 'sleep' | 'feed' | 'habits' | 'bath' | 'history' };
+
+const RANK: Record<AlertLevel, number> = { now: 0, soon: 1, on: 2 };
+
+export function topAlert(alerts: Alert[]): Alert | null {
+  return [...alerts].sort((a, b) => RANK[a.level] - RANK[b.level])[0] ?? null;
+}
+
+const short = (ms: number) => {
+  const m = Math.max(1, Math.round(ms / MINUTE));
+  return m >= 60 ? `${Math.floor(m / 60)}h${m % 60 ? String(m % 60).padStart(2, '0') : ''}` : `${m}m`;
+};
+
+export function babyAlerts(input: BabyInput): Alert[] {
+  const now = babyNow(input);
+  const out: Alert[] = [];
+  const feed = feedStatus(input, now);
+  if (feed.status === 'feeding' && feed.running) out.push({ level: 'on', text: 'Feeding', tab: 'feed' });
+  else if (feed.status === 'overdue' || feed.status === 'due') out.push({ level: 'now', text: 'Feed due', tab: 'feed' });
+  else if (feed.status === 'soon' && feed.nextAt) out.push({ level: 'soon', text: `Feed in ${short(feed.nextAt - input.now)}`, tab: 'feed' });
+
+  const next = nextSleep(input, now);
+  if (next?.stale) out.push({ level: 'soon', text: 'Log his sleep', tab: 'sleep' });
+  else if (next) {
+    const what = next.kind === 'bed' ? 'Bedtime' : 'Nap';
+    if (next.status === 'past') out.push({ level: 'now', text: next.kind === 'bed' ? 'Past bedtime' : 'Nap overdue', tab: 'sleep' });
+    else if (next.status === 'now') out.push({ level: 'now', text: `${what} now`, tab: 'sleep' });
+    else if (next.status === 'soon') out.push({ level: 'soon', text: `${what} in ${short(next.start - input.now)}`, tab: 'sleep' });
+  }
+  if (forgotten(input).length) out.push({ level: 'soon', text: 'Set wake time', tab: 'sleep' });
+  return out;
+}
+
+// --- Phone nudges ---------------------------------------------------------------------------------------
+
+export type BabyReminder = { kind: 'baby_feed' | 'baby_nap'; date: DateKey; sendAt: number | null; title: string; body: string };
+
+/** Nap nudges go out from 6 a.m. to 10:30 p.m.; feed nudges only in the feed day (7 a.m. to 10 p.m.). */
+const NAP_NUDGE_DAY = { from: 6 * 60, to: 22 * 60 + 30 };
+/** The nap nudge comes this long before the window opens. */
+export const NAP_NUDGE_LEAD_MIN = 10;
+
+/**
+ * The feed and nap nudges for today and tomorrow, one row per kind and date.
+ * A time already passed is kept as it is (the server never sends a stale one),
+ * so the row never flips back and sends twice.
+ */
+export function babyReminders(input: BabyInput, name: string, at: (ms: number) => string): BabyReminder[] {
+  const tz = input.timeZone;
+  const now = babyNow(input);
+  const today = dateKey(input.now, tz);
+  const dates = [today, addDays(today, 1)];
+  const out: BabyReminder[] = [];
+
+  const feed = feedStatus(input, now);
+  let feedAt: number | null = null;
+  if (feed.nextAt !== null && feed.status !== 'feeding' && inFeedDay(feed.nextAt, tz)) feedAt = feed.nextAt;
+  const lastLine = feed.last ? `Last fed at ${at(feed.last.start)}.` : '';
+  for (const date of dates) {
+    const mine = feedAt !== null && dateKey(feedAt, tz) === date;
+    out.push({
+      kind: 'baby_feed',
+      date,
+      sendAt: mine ? feedAt : null,
+      title: `${name}: feed due`,
+      body: mine ? `${lastLine} His next feed is due about ${at(feedAt!)}.`.trim() : ''
+    });
+  }
+
+  const next = nextSleep(input, now);
+  let napAt: number | null = null;
+  if (next && !next.stale) {
+    const send = next.start - NAP_NUDGE_LEAD_MIN * MINUTE;
+    const min = minutesOf(dateKey(send, tz), send, tz);
+    if (min >= NAP_NUDGE_DAY.from && min < NAP_NUDGE_DAY.to) napAt = send;
+  }
+  for (const date of dates) {
+    const mine = napAt !== null && next !== null && dateKey(napAt, tz) === date;
+    const what = next?.kind === 'bed' ? 'Bedtime' : 'Nap time';
+    out.push({
+      kind: 'baby_nap',
+      date,
+      sendAt: mine ? napAt : null,
+      title: `${name}: ${what.toLowerCase()} soon`,
+      body: mine && next ? `${what} window ${at(next.start)} to ${at(next.end)}. Up since ${at(next.awakeSince)}.` : ''
+    });
+  }
+  return out;
+}

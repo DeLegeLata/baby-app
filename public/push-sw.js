@@ -23,7 +23,7 @@ self.addEventListener('push', (event) => {
 // A nudge to log the wake-up or the nap ("log_nap-2026-11-14") opens the app
 // where that is entered; App.svelte does the opening.
 function nudgeOf(tag) {
-  const m = /^(log_wake|log_nap|log_bed)-(\d{4}-\d{2}-\d{2})$/.exec(tag || '');
+  const m = /^(log_wake|log_nap|log_bed|baby_feed|baby_nap)-(\d{4}-\d{2}-\d{2})$/.exec(tag || '');
   return m ? { kind: m[1], date: m[2] } : null;
 }
 

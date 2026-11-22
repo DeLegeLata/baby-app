@@ -1283,7 +1283,7 @@ export function guessKind(
 
 // --- Reminders ------------------------------------------------------------------------------
 
-export type ReminderKind = 'bedtime' | 'wake' | 'bath' | 'log_wake' | 'log_nap' | 'log_bed';
+export type ReminderKind = 'bedtime' | 'wake' | 'bath' | 'log_wake' | 'log_nap' | 'log_bed' | 'baby_feed' | 'baby_nap';
 
 /**
  * When to nudge a parent to check what the app assumed, in minutes from

@@ -21,7 +21,7 @@
 
   const tz = $derived(app.settings.time_zone);
   const today = $derived(dateKey(app.now, tz));
-  const birth = $derived(birthKey(app.child.birth_at));
+  const birth = $derived(birthKey(app.shownChild.birth_at));
   const nowDay = $derived(birth ? daysBetween(birth, today) : 0);
   const pastFive = $derived(nowDay > WHO_LAST_DAY);
 
@@ -30,10 +30,10 @@
     { id: 'height', title: 'Height' }
   ];
   const series = $derived<Record<Measure, Reading[]>>({
-    weight: readings(app.growth, birth, 'weight'),
-    height: readings(app.growth, birth, 'height')
+    weight: readings(app.shownGrowth, birth, 'weight'),
+    height: readings(app.shownGrowth, birth, 'height')
   });
-  const newestFirst = $derived([...app.growth].reverse());
+  const newestFirst = $derived([...app.shownGrowth].reverse());
 
   const age = (date: string) => (birth ? ageLabel(birth, date) : '');
 
@@ -50,7 +50,7 @@
     return { main: `${show(last.value, m)} (${imperial(last.value, m)}) on ${when}${where}.`, before };
   }
 
-  function both(row: (typeof app.growth)[number]): string {
+  function both(row: (typeof app.shownGrowth)[number]): string {
     const parts = MEASURES.map((m) => valueOf(row, m.id))
       .map((v, i) => (v === null ? null : show(v, MEASURES[i].id)))
       .filter(Boolean);
@@ -74,7 +74,7 @@
   {:else}
     <p class="muted" style="margin: 6px 0 0">He is {age(today)} old today.</p>
   {/if}
-  {#if !app.growth.length}
+  {#if !app.shownGrowth.length}
     <p class="muted">
       No measurements yet. Add his weight and height from a checkup or his health record. Older ones go in with their
       own dates, and the charts fill in from there.
@@ -100,7 +100,7 @@
   {/if}
 {/each}
 
-{#if app.growth.length}
+{#if app.shownGrowth.length}
   <section class="card">
     <h3>Measurements</h3>
     <ul class="sleeps">

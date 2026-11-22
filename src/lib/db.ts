@@ -11,6 +11,7 @@ import {
   type Bath,
   type Child,
   type DayRow,
+  type Feed,
   type Growth,
   type Habit,
   type HabitKind,
@@ -30,6 +31,8 @@ class SleepDb extends Dexie {
   baths!: Table<Bath, string>;
   habits!: Table<Habit, string>;
   growth!: Table<Growth, string>;
+  /** the baby's feeds */
+  feeds!: Table<Feed, string>;
 
   constructor() {
     super('baby-app');
@@ -49,6 +52,9 @@ class SleepDb extends Dexie {
     });
     this.version(5).stores({
       growth: 'id, measured_on, synced'
+    });
+    this.version(6).stores({
+      feeds: 'id, start_at, synced'
     });
   }
 }
@@ -84,11 +90,23 @@ export async function saveChild(child: Child): Promise<void> {
   await setMeta('child', child);
 }
 
+/** The baby's name and birth date, as last seen (his row in babies, role 'baby'). */
+export async function loadBaby(): Promise<Child> {
+  return getMeta<Child>('baby', { name: 'Baby', birth_at: null });
+}
+
+export async function saveBaby(child: Child): Promise<void> {
+  await setMeta('baby', child);
+}
+
 // --- Who is logging --------------------------------------------------------------
 
 export type Identity = {
   household_id: string;
+  /** the toddler's row in babies */
   child_id: string;
+  /** the baby's row in babies (role 'baby') */
+  baby_id: string;
   user_id: string;
 };
 
@@ -99,8 +117,13 @@ export async function identity(): Promise<Identity> {
     stored = {
       household_id: crypto.randomUUID(),
       child_id: crypto.randomUUID(),
+      baby_id: crypto.randomUUID(),
       user_id: 'local'
     };
+    await setMeta('sleep_identity', stored);
+  } else if (!stored.baby_id) {
+    // Saved before the baby joined the app: he gets a phone-only id until sign-in matches his row.
+    stored = { ...stored, baby_id: crypto.randomUUID() };
     await setMeta('sleep_identity', stored);
   }
   return stored;
@@ -135,13 +158,20 @@ export async function liveGrowth(): Promise<Growth[]> {
   return rows.filter((g) => !g.deleted_at).sort((a, b) => a.measured_on.localeCompare(b.measured_on));
 }
 
+/** The baby's feeds, oldest first. */
+export async function liveFeeds(): Promise<Feed[]> {
+  const rows = await db.feeds.toArray();
+  return rows.filter((f) => !f.deleted_at).sort((a, b) => Date.parse(a.start_at) - Date.parse(b.start_at));
+}
+
 export async function unsentCount(): Promise<number> {
   const counts = await Promise.all([
     db.sleeps.where('synced').equals(0).count(),
     db.days.where('synced').equals(0).count(),
     db.baths.where('synced').equals(0).count(),
     db.habits.where('synced').equals(0).count(),
-    db.growth.where('synced').equals(0).count()
+    db.growth.where('synced').equals(0).count(),
+    db.feeds.where('synced').equals(0).count()
   ]);
   return counts.reduce((a, b) => a + b, 0);
 }
@@ -321,4 +351,49 @@ export async function updateHabit(id: string, changes: Partial<Habit>): Promise<
 /** Soft delete, so the delete reaches the other phone. */
 export async function deleteHabit(id: string): Promise<void> {
   await updateHabit(id, { deleted_at: new Date().toISOString() });
+}
+
+// --- The baby's feeds ---------------------------------------------------------------
+
+export type FeedFields = Partial<
+  Pick<Feed, 'end_at' | 'left_sec' | 'right_sec' | 'side' | 'side_since' | 'last_side' | 'bottle_ml' | 'milk' | 'note'>
+> &
+  Pick<Feed, 'method' | 'start_at'>;
+
+export async function createFeed(who: Identity, fields: FeedFields): Promise<Feed> {
+  const feed: Feed = {
+    id: crypto.randomUUID(),
+    end_at: null,
+    left_sec: 0,
+    right_sec: 0,
+    side: null,
+    side_since: null,
+    last_side: null,
+    bottle_ml: null,
+    milk: null,
+    note: null,
+    ...fields,
+    ...stamp(who)
+  };
+  await db.feeds.put(feed);
+  return feed;
+}
+
+export async function updateFeed(id: string, changes: Partial<Feed>): Promise<Feed | undefined> {
+  const current = await db.feeds.get(id);
+  if (!current) return undefined;
+  const next: Feed = {
+    ...current,
+    ...changes,
+    rev: current.rev + 1,
+    updated_at: new Date().toISOString(),
+    synced: 0
+  };
+  await db.feeds.put(next);
+  return next;
+}
+
+/** Soft delete, so the delete reaches the other phone. */
+export async function deleteFeed(id: string): Promise<void> {
+  await updateFeed(id, { deleted_at: new Date().toISOString() });
 }

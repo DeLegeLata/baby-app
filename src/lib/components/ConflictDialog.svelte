@@ -3,8 +3,16 @@
   // and let whoever is holding the phone settle it.
   import { app } from '../state.svelte';
   import { clockAt, dayLabel, dur, keyLabel } from '../format';
-  import { KIND_LABEL, OFF_LABEL, type Bath, type DayRow, type Sleep } from '../model';
+  import { KIND_LABEL, OFF_LABEL, type HabitKind } from '../model';
   import { netSleepMinutes } from '../engine';
+  import type { Conflict } from '../sync';
+
+  const HABIT_LABEL: Record<HabitKind, string> = {
+    screen: 'Screen time',
+    soother: 'Soother',
+    wean: 'Weaning stage',
+    fussy: 'Fussy spell'
+  };
 
   let dialog = $state<HTMLDialogElement | null>(null);
   const conflict = $derived(app.conflicts[0] ?? null);
@@ -14,9 +22,20 @@
     else dialog?.close();
   });
 
-  function describe(row: Sleep | DayRow | Bath): string {
+  function describe(row: Conflict['local']): string {
     const tz = app.settings.time_zone;
-    if ('kind' in row) {
+    const gone = row.deleted_at ? ' (deleted)' : '';
+    if ('method' in row) {
+      const at = Date.parse(row.start_at);
+      const what = row.method === 'bottle' ? `Bottle ${row.bottle_ml ?? '?'} mL` : 'Nursing';
+      return `${what} ${dayLabel(at, tz)}, ${clockAt(at, tz)}${gone}`;
+    }
+    if ('start_at' in row) {
+      const at = Date.parse(row.start_at);
+      return `${HABIT_LABEL[row.kind]} ${dayLabel(at, tz)}, ${clockAt(at, tz)}${gone}`;
+    }
+    if ('measured_on' in row) return `Measurement ${keyLabel(row.measured_on)}${gone}`;
+    if ('wakings' in row) {
       const start = row.asleep_at ?? row.in_bed_at;
       const from = start ? clockAt(Date.parse(start), tz) : '?';
       const to = row.woke_at ? ` to ${clockAt(Date.parse(row.woke_at), tz)}` : '';

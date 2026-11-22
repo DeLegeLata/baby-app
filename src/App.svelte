@@ -23,6 +23,14 @@
   import ReportView from './lib/components/ReportView.svelte';
   import SignIn from './lib/components/SignIn.svelte';
   import ConflictDialog from './lib/components/ConflictDialog.svelte';
+  import KidSwitch from './lib/components/KidSwitch.svelte';
+  import BabyStatusCard from './lib/components/BabyStatusCard.svelte';
+  import BabyDayCard from './lib/components/BabyDayCard.svelte';
+  import FussyCard from './lib/components/FussyCard.svelte';
+  import FeedCard from './lib/components/FeedCard.svelte';
+  import FeedSheet from './lib/components/FeedSheet.svelte';
+  import BabyHistory from './lib/components/BabyHistory.svelte';
+  import BabyActionBar from './lib/components/BabyActionBar.svelte';
   import { since } from './lib/format';
   import { addDays, atMinutes } from './lib/time';
   import { ASSUME } from './lib/engine';
@@ -32,13 +40,16 @@
   // A tapped nudge ("When did he wake up?", "Log his nap") opens where that is
   // entered. It comes in the address when the app was closed, or as a message
   // from the service worker when it was already open (public/push-sw.js).
-  type Nudge = { kind: 'log_wake' | 'log_nap' | 'log_bed'; date: string };
+  // The baby's feed and nap nudges open his Feed or Sleep tab.
+  type Nudge = { kind: 'log_wake' | 'log_nap' | 'log_bed' | 'baby_feed' | 'baby_nap'; date: string };
+  const NUDGES = ['log_wake', 'log_nap', 'log_bed', 'baby_feed', 'baby_nap'];
 
   function asNudge(kind: unknown, date: unknown): Nudge | null {
-    return (kind === 'log_wake' || kind === 'log_nap' || kind === 'log_bed') &&
+    return typeof kind === 'string' &&
+      NUDGES.includes(kind) &&
       typeof date === 'string' &&
       /^\d{4}-\d{2}-\d{2}$/.test(date)
-      ? { kind, date }
+      ? { kind: kind as Nudge['kind'], date }
       : null;
   }
 
@@ -71,7 +82,8 @@
   });
 
   async function openNudge({ kind, date }: Nudge) {
-    ui.tab = 'sleep';
+    if (kind === 'baby_feed' || kind === 'baby_nap') return ui.showKid('baby', kind === 'baby_feed' ? 'feed' : 'sleep');
+    ui.showKid('toddler', 'sleep');
     const tz = app.settings.time_zone;
     const at = (d: string, min: number) => atMinutes(d, min, tz);
     if (kind === 'log_wake') {
@@ -141,7 +153,7 @@
 
 <main>
   <div class="spread">
-    <h1>{app.child.name}</h1>
+    <KidSwitch />
     <button class="ghost" onclick={() => (ui.settings = true)}>Settings</button>
   </div>
 
@@ -174,7 +186,26 @@
     <SignIn />
   {/if}
 
-  {#if ui.tab === 'sleep'}
+  {#if ui.kid === 'baby' && app.babyMissing && app.signedIn}
+    <p class="banner">
+      Supabase has no row for {app.baby.name} yet, so his entries stay on this phone. Run the newest
+      supabase/toddler.sql in the Supabase SQL editor, then Sync now.
+    </p>
+  {/if}
+
+  {#if ui.kid === 'baby'}
+    {#if ui.tab === 'feed'}
+      <FeedCard />
+    {:else if ui.tab === 'growth'}
+      <GrowthView />
+    {:else if ui.tab === 'history'}
+      <BabyHistory />
+    {:else}
+      <BabyStatusCard />
+      <BabyDayCard />
+      <FussyCard />
+    {/if}
+  {:else if ui.tab === 'sleep'}
     <StatusCard />
     <NapCard />
     <TodayCard />
@@ -209,7 +240,11 @@
 
 <!-- The sleep buttons on every tab, so bedtime is one tap from anywhere; the tabs under them. -->
 <div class="dock no-print">
-  <ActionBar />
+  {#if ui.kid === 'baby'}
+    <BabyActionBar />
+  {:else}
+    <ActionBar />
+  {/if}
   <TabBar />
 </div>
 
@@ -220,5 +255,6 @@
 <BathSheet />
 <HabitSheet />
 <GrowthSheet />
+<FeedSheet />
 <ConflictDialog />
 <ReportView />

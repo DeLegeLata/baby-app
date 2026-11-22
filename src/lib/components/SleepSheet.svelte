@@ -9,6 +9,7 @@
     KIND_LABEL,
     MOODS,
     MOOD_LABEL,
+    BABY_PLACES,
     PLACES,
     PLACE_LABEL,
     SLEEP_KINDS,
@@ -20,6 +21,7 @@
   import ActivityPicker from './ActivityPicker.svelte';
   import TimeField from './TimeField.svelte';
   import { guessKind } from '../engine';
+  import { babyGuessKind } from '../baby';
 
   let dialog = $state<HTMLDialogElement | null>(null);
   let kind = $state<SleepKind>('nap');
@@ -39,7 +41,11 @@
   let placePicked = false;
 
   const tz = $derived(app.settings.time_zone);
-  const editing = $derived(ui.sleep?.id ? (app.sleeps.find((s) => s.id === ui.sleep!.id) ?? null) : null);
+  /** the baby's sleep: his own list, places and kinds, no activities or soother */
+  const baby = $derived(Boolean(ui.sleep?.baby));
+  const list = $derived(baby ? app.babySleeps : app.sleeps);
+  const places = $derived<readonly Place[]>(baby ? BABY_PLACES : PLACES);
+  const editing = $derived(ui.sleep?.id ? (list.find((s) => s.id === ui.sleep!.id) ?? null) : null);
   const input = (iso: string | null | undefined) => (iso ? toLocalInput(iso, tz) : '');
 
   // Load the form when the sheet opens, and only then: a sync from the other
@@ -55,7 +61,7 @@
   });
 
   function load(draft: SleepDraft) {
-    const s = draft.id ? app.sleeps.find((x) => x.id === draft.id) : null;
+    const s = draft.id ? (draft.baby ? app.babySleeps : app.sleeps).find((x) => x.id === draft.id) : null;
     const src = { ...(s ?? {}), ...draft.preset };
     kind = (src.kind as SleepKind) ?? 'nap';
     inBed = input(src.in_bed_at);
@@ -77,7 +83,7 @@
     if (ui.sleep?.id || kindPicked) return;
     const at = fromLocalInput(inBed || asleep, tz);
     if (!at) return;
-    kind = guessKind(app.input, inBed ? 'bed' : 'asleep', Date.parse(at));
+    kind = baby ? babyGuessKind(app.babyInput, Date.parse(at)) : guessKind(app.input, inBed ? 'bed' : 'asleep', Date.parse(at));
     if (!placePicked && place !== null) place = kind === 'catnap' ? 'car' : 'bed';
   }
 
@@ -121,7 +127,7 @@
       }
       nightWakings.sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
     }
-    await app.saveSleep(ui.sleep?.id ?? null, kind, {
+    await (baby ? app.saveBabySleep.bind(app) : app.saveSleep.bind(app))(ui.sleep?.id ?? null, kind, {
       in_bed_at: inBedAt,
       asleep_at: asleepAt,
       woke_at: wokeAt,
@@ -184,18 +190,20 @@
     </div>
   {/if}
 
-  <label for="sleep-before">Before this sleep</label>
-  <ActivityPicker id="sleep-before" selected={activities} onchange={(next) => (activities = next)} />
+  {#if !baby}
+    <label for="sleep-before">Before this sleep</label>
+    <ActivityPicker id="sleep-before" selected={activities} onchange={(next) => (activities = next)} />
 
-  <label for="sleep-soother">With the soother</label>
-  <div class="chips" id="sleep-soother" role="group">
-    <button aria-pressed={soother === true} onclick={() => (soother = soother === true ? null : true)}>Yes</button>
-    <button aria-pressed={soother === false} onclick={() => (soother = soother === false ? null : false)}>No</button>
-  </div>
+    <label for="sleep-soother">With the soother</label>
+    <div class="chips" id="sleep-soother" role="group">
+      <button aria-pressed={soother === true} onclick={() => (soother = soother === true ? null : true)}>Yes</button>
+      <button aria-pressed={soother === false} onclick={() => (soother = soother === false ? null : false)}>No</button>
+    </div>
+  {/if}
 
   <label for="place">Where</label>
   <div class="chips" id="place" role="group">
-    {#each PLACES as p}
+    {#each places as p}
       <button aria-pressed={place === p} onclick={() => ((place = place === p ? null : p), (placePicked = true))}>{PLACE_LABEL[p]}</button>
     {/each}
   </div>

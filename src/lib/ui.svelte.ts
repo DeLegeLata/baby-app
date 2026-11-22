@@ -1,10 +1,29 @@
 // Which screen and which sheet are open. Any component can open a sheet.
-import type { Sleep, SleepKind } from './model';
+import type { FeedMethod, Sleep, SleepKind } from './model';
 import type { DateKey } from './time';
 
-export type SleepDraft = { id: string | null; preset: Partial<Sleep> };
+/** `baby` when the sleep is the baby's. */
+export type SleepDraft = { id: string | null; preset: Partial<Sleep>; baby?: boolean };
 
-export type Tab = 'sleep' | 'habits' | 'bath' | 'growth' | 'history';
+export type Tab = 'sleep' | 'habits' | 'bath' | 'feed' | 'growth' | 'history';
+
+/** Which child the screen shows. Each phone remembers its own. */
+export type Kid = 'toddler' | 'baby';
+const KID_KEY = 'shown-child';
+
+/** The tabs each child has, in order. */
+export const TABS: Record<Kid, Tab[]> = {
+  toddler: ['sleep', 'habits', 'bath', 'growth', 'history'],
+  baby: ['sleep', 'feed', 'history', 'growth']
+};
+
+function readKid(): Kid {
+  try {
+    return localStorage.getItem(KID_KEY) === 'baby' ? 'baby' : 'toddler';
+  } catch {
+    return 'toddler';
+  }
+}
 
 const DISMISSED_KEY = 'dismissed-assumptions';
 
@@ -20,6 +39,12 @@ function readDismissed(): string[] {
 class Ui {
   /** the tab at the foot of the screen; the app always opens on Sleep */
   tab = $state<Tab>('sleep');
+  /** the child on screen */
+  kid = $state<Kid>(readKid());
+  /** the baby's "Fell asleep" sheet */
+  babyAsleep = $state(false);
+  /** the feed sheet: a new earlier feed (id null) or one to edit */
+  feed = $state<{ id: string | null; method: FeedMethod } | null>(null);
   sleep = $state<SleepDraft | null>(null);
   day = $state<DateKey | null>(null);
   settings = $state(false);
@@ -52,13 +77,24 @@ class Ui {
     return this.dismissed.includes(key);
   }
 
-  /** Edit a sleep; `preset` fills in fields it lacks (an assumed wake-up, say), all still adjustable. */
-  editSleep(id: string, preset: Partial<Sleep> = {}) {
-    this.sleep = { id, preset };
+  /** Show a child; a tab he does not have goes back to Sleep. */
+  showKid(kid: Kid, tab?: Tab) {
+    this.kid = kid;
+    this.tab = tab ?? (TABS[kid].includes(this.tab) ? this.tab : 'sleep');
+    try {
+      localStorage.setItem(KID_KEY, kid);
+    } catch {
+      // Private mode: it opens on the toddler next time.
+    }
   }
 
-  newSleep(preset: Partial<Sleep> = {}) {
-    this.sleep = { id: null, preset };
+  /** Edit a sleep; `preset` fills in fields it lacks (an assumed wake-up, say), all still adjustable. */
+  editSleep(id: string, preset: Partial<Sleep> = {}, baby = false) {
+    this.sleep = { id, preset, baby };
+  }
+
+  newSleep(preset: Partial<Sleep> = {}, baby = false) {
+    this.sleep = { id: null, preset, baby };
   }
 
   /**

@@ -23,7 +23,7 @@
       return;
     }
     untrack(() => {
-      const existing = draft.id ? app.growth.find((g) => g.id === draft.id) : null;
+      const existing = draft.id ? app.shownGrowth.find((g) => g.id === draft.id) : null;
       date = existing?.measured_on ?? today;
       weight = existing?.weight_g != null ? String(existing.weight_g / 1000) : '';
       height = existing?.height_mm != null ? String(existing.height_mm / 10) : '';
@@ -51,7 +51,7 @@
   async function save() {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return void (error = 'Give the date of the measurement.');
     if (date > today) return void (error = 'That date is still to come.');
-    const birth = birthKey(app.child.birth_at);
+    const birth = birthKey(app.shownChild.birth_at);
     if (birth && date < birth) return void (error = 'That date is before his birth date in Settings.');
     if (kg === null && cm === null) return void (error = 'Give a weight, a height or both.');
     if (kg !== null && !kgOk) return void (error = 'Give the weight in kilograms, such as 12.4.');

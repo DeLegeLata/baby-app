@@ -17,6 +17,13 @@ select h.id, 'Toddler', 'toddler'
 from households h
 where not exists (select 1 from babies b where b.household_id = h.id and b.role = 'toddler');
 
+-- The baby (added 2026-11): the newborn app's row if there is one, else a new
+-- one. His name and birth date are set from the app's Settings too.
+insert into babies (household_id, name, role)
+select h.id, 'Baby', 'baby'
+from households h
+where not exists (select 1 from babies b where b.household_id = h.id and b.role = 'baby');
+
 -- --- Sleeps ----------------------------------------------------------------------
 
 create table if not exists sleeps (
@@ -95,6 +102,11 @@ create index if not exists baths_household_updated on baths (household_id, updat
 -- night waking where it was put back in carries "soother": true in wakings.
 alter table sleeps add column if not exists soother boolean;
 
+-- The baby naps held, in arms or a carrier, as often as in his crib.
+alter table sleeps drop constraint if exists sleeps_place_check;
+alter table sleeps add constraint sleeps_place_check
+check (place in ('bed', 'daycare', 'car', 'stroller', 'parents_bed', 'arms', 'other'));
+
 -- Screen time and daytime soother use, each with a start and an end (null while
 -- it is running), and the weaning plan's stage changes: a 'wean' row says the
 -- plan moved to `stage` at start_at (0 means the plan was stopped).
@@ -138,6 +150,38 @@ create table if not exists growth (
 
 create index if not exists growth_household_updated on growth (household_id, updated_at);
 
+-- --- The baby's feeds and fussy spells ---------------------------------------------------------
+-- Nursing keeps seconds per side; while its timer runs, side is the breast in
+-- use since side_since and end_at is null. A bottle has its mL and the milk.
+
+create table if not exists feeds (
+  id uuid primary key,
+  household_id uuid not null references households (id) on delete cascade,
+  child_id uuid not null references babies (id) on delete cascade,
+  method text not null check (method in ('breast', 'bottle')),
+  start_at timestamptz not null,
+  end_at timestamptz,
+  left_sec integer not null default 0 check (left_sec >= 0),
+  right_sec integer not null default 0 check (right_sec >= 0),
+  side text check (side in ('left', 'right')),
+  side_since timestamptz,
+  last_side text check (last_side in ('left', 'right')),
+  bottle_ml integer check (bottle_ml between 0 and 1000),
+  milk text check (milk in ('breast', 'formula')),
+  note text,
+  logged_by uuid not null,
+  rev integer not null default 1,
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  schema_version integer not null default 1
+);
+
+create index if not exists feeds_household_updated on feeds (household_id, updated_at);
+
+-- A fussy spell is a habits row of kind 'fussy', one tap, start and end the same.
+alter table habits drop constraint if exists habits_kind_check;
+alter table habits add constraint habits_kind_check check (kind in ('screen', 'soother', 'wean', 'fussy'));
+
 -- The server stamps updated_at, so the pull never misses a row because one
 -- phone's clock runs behind the other's. Both triggers pin an empty
 -- search_path, which Supabase's Security Advisor asks for.
@@ -163,6 +207,10 @@ for each row execute function stamp_updated_at ();
 
 drop trigger if exists habits_stamp on habits;
 create trigger habits_stamp before insert or update on habits
+for each row execute function stamp_updated_at ();
+
+drop trigger if exists feeds_stamp on feeds;
+create trigger feeds_stamp before insert or update on feeds
 for each row execute function stamp_updated_at ();
 
 drop trigger if exists growth_stamp on growth;
@@ -201,7 +249,7 @@ create table if not exists planned_reminders (
 -- gains them too.
 alter table planned_reminders drop constraint if exists planned_reminders_kind_check;
 alter table planned_reminders add constraint planned_reminders_kind_check
-check (kind in ('bedtime', 'wake', 'bath', 'test', 'log_wake', 'log_nap', 'log_bed'));
+check (kind in ('bedtime', 'wake', 'bath', 'test', 'log_wake', 'log_nap', 'log_bed', 'baby_feed', 'baby_nap'));
 
 create index if not exists planned_reminders_due on planned_reminders (send_at)
 where sent_at is null;
@@ -212,6 +260,11 @@ create or replace function replan_reminder () returns trigger language plpgsql
 set search_path = '' as $$
 begin
   if new.send_at is not null and old.send_at is null then
+    new.sent_at := null;
+  -- The baby's feed and nap nudges move with every feed and nap logged, so each
+  -- new time is a new nudge, even on a date one already went out.
+  elsif new.kind in ('baby_feed', 'baby_nap') and new.send_at is not null
+    and new.send_at is distinct from old.send_at then
     new.sent_at := null;
   end if;
   return new;
@@ -249,6 +302,7 @@ alter table days enable row level security;
 alter table baths enable row level security;
 alter table habits enable row level security;
 alter table growth enable row level security;
+alter table feeds enable row level security;
 alter table push_subscriptions enable row level security;
 alter table planned_reminders enable row level security;
 alter table push_keys enable row level security;
@@ -275,6 +329,11 @@ with
 
 drop policy if exists growth_rw on growth;
 create policy growth_rw on growth for all using (is_member (household_id))
+with
+  check (is_member (household_id));
+
+drop policy if exists feeds_rw on feeds;
+create policy feeds_rw on feeds for all using (is_member (household_id))
 with
   check (is_member (household_id));
 
@@ -320,6 +379,12 @@ begin
 exception when duplicate_object then null;
 end $$;
 
+do $$
+begin
+  alter publication supabase_realtime add table feeds;
+exception when duplicate_object then null;
+end $$;
+
 -- --- The reminder secret ---------------------------------------------------------------
 -- pg_cron sends this with every call to send-reminders, and the function asks
 -- the database whether it matches. It never has to be copied anywhere.
@@ -348,6 +413,7 @@ grant execute on function reminder_secret_ok (text) to service_role;
 
 -- --- Check -------------------------------------------------------------------------------
 
-select h.name as household, b.name as toddler, b.id as toddler_id
+select h.name as household, b.role, b.name, b.birth_at, b.id
 from households h
-join babies b on b.household_id = h.id and b.role = 'toddler';
+join babies b on b.household_id = h.id and b.role in ('toddler', 'baby')
+order by b.role desc;

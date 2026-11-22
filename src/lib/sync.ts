@@ -7,6 +7,7 @@ import { db, getMeta, setMeta } from './db';
 import {
   BATH_COLUMNS,
   DAY_COLUMNS,
+  FEED_COLUMNS,
   GROWTH_COLUMNS,
   HABIT_COLUMNS,
   SLEEP_COLUMNS,
@@ -16,24 +17,26 @@ import {
   type Bath,
   type Child,
   type DayRow,
+  type Feed,
   type Growth,
   type Habit,
   type Sleep
 } from './model';
 import { supabase } from './supabase';
 
-export type TableName = 'sleeps' | 'days' | 'baths' | 'habits' | 'growth';
-type Row = Sleep | DayRow | Bath | Habit | Growth;
+export type TableName = 'sleeps' | 'days' | 'baths' | 'habits' | 'growth' | 'feeds';
+type Row = Sleep | DayRow | Bath | Habit | Growth | Feed;
 
 const COLUMNS: Record<TableName, readonly string[]> = {
   sleeps: SLEEP_COLUMNS,
   days: DAY_COLUMNS,
   baths: BATH_COLUMNS,
   habits: HABIT_COLUMNS,
-  growth: GROWTH_COLUMNS
+  growth: GROWTH_COLUMNS,
+  feeds: FEED_COLUMNS
 };
 // The newest tables last, so a project still missing one holds up only its own rows.
-const TABLES: TableName[] = ['sleeps', 'days', 'baths', 'habits', 'growth'];
+const TABLES: TableName[] = ['sleeps', 'days', 'baths', 'habits', 'growth', 'feeds'];
 
 const local = (table: TableName) => db[table] as unknown as Table<Row, string>;
 
@@ -137,7 +140,7 @@ export async function pullChanges(householdId: string): Promise<number> {
       .order('updated_at', { ascending: true });
     // Until the SQL step adds the growth table there is nothing of it to pull. A measurement
     // waiting to go up still fails in pushOutbox, and that message says to run the SQL.
-    if (error && table === 'growth' && isMissingTable(error)) continue;
+    if (error && (table === 'growth' || table === 'feeds') && isMissingTable(error)) continue;
     if (error) throw error;
     for (const row of data ?? []) await applyRow(table, row);
     if (data && data.length) await setMeta(lastPullKey(table), data[data.length - 1].updated_at);
@@ -218,6 +221,21 @@ export async function fetchChild(householdId: string): Promise<RemoteChild | nul
     .maybeSingle();
   if (error) throw error;
   return data ? { id: data.id as string, name: data.name as string, birth_at: data.birth_at as string | null } : null;
+}
+
+/** The baby's row (role 'baby'). The oldest one, should an early test have left two. */
+export async function fetchBaby(householdId: string): Promise<RemoteChild | null> {
+  if (!supabase) return null;
+  const { data, error } = await supabase
+    .from('babies')
+    .select('id,name,birth_at')
+    .eq('household_id', householdId)
+    .eq('role', 'baby')
+    .order('id', { ascending: true })
+    .limit(1);
+  if (error) throw error;
+  const row = data?.[0];
+  return row ? { id: row.id as string, name: row.name as string, birth_at: row.birth_at as string | null } : null;
 }
 
 export async function pushChild(childId: string, child: Child): Promise<void> {

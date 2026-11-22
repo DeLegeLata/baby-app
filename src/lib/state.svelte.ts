@@ -2,11 +2,13 @@
 // through db.ts and refresh it. The engine runs on the minute, not the second.
 import {
   createBath,
+  createFeed,
   createGrowth,
   createHabit,
   createSleep,
   db,
   deleteBath,
+  deleteFeed,
   deleteGrowth,
   deleteHabit,
   deleteSleep,
@@ -14,23 +16,49 @@ import {
   identity,
   liveBaths,
   liveDays,
+  liveFeeds,
   liveGrowth,
   liveHabits,
   liveSleeps,
+  loadBaby,
   loadChild,
   loadSettings,
+  saveBaby,
   saveChild,
   saveDay,
   saveSettings,
   setMeta,
   unsentCount,
   updateBath,
+  updateFeed,
   updateGrowth,
   updateHabit,
   updateSleep,
+  type FeedFields,
   type GrowthFields,
   type Identity
 } from './db';
+import {
+  ageDays,
+  ageNorms,
+  babyAlerts,
+  babyGuessKind,
+  babyNow,
+  babyReminders,
+  feedStatus,
+  forgotten,
+  fussyInsight,
+  nextSleep,
+  nursingSeconds,
+  planDay,
+  sleepTotals,
+  topAlert,
+  type Alert,
+  type BabyInput,
+  type BabyNow
+} from './baby';
+import { clockAt } from './format';
+import { ui } from './ui.svelte';
 import {
   screenDay,
   sootherDay,
@@ -69,10 +97,13 @@ import {
   type Bath,
   type Child,
   type DayRow,
+  type Feed,
   type Growth,
   type Habit,
+  type Milk,
   type Mood,
   type Place,
+  type Side,
   type Sleep,
   type SleepKind
 } from './model';
@@ -80,6 +111,7 @@ import { pushStatus, writeReminders, type PushStatus } from './reminders';
 import { configured, supabase } from './supabase';
 import {
   describeError,
+  fetchBaby,
   fetchChild,
   partnerLastSeen,
   pullChanges,
@@ -92,7 +124,7 @@ import {
   touchMember,
   type Conflict
 } from './sync';
-import { dateKey, isoWeekday, minutesOf, parseClock, type DateKey } from './time';
+import { atMinutes, dateKey, isoWeekday, minutesOf, parseClock, type DateKey } from './time';
 
 /** Screen state is proxied, and IndexedDB cannot store a proxy. */
 const plain = <T>(value: T): T => $state.snapshot(value) as T;
@@ -107,6 +139,15 @@ class AppState {
   growth = $state<Growth[]>([]);
   settings = $state<AppSettings>(DEFAULT_SETTINGS);
   child = $state<Child>({ name: 'Toddler', birth_at: null });
+
+  // The baby: his own sleeps, feeds, fussy taps and measurements.
+  babySleeps = $state<Sleep[]>([]);
+  feeds = $state<Feed[]>([]);
+  babyHabits = $state<Habit[]>([]);
+  babyGrowth = $state<Growth[]>([]);
+  baby = $state<Child>({ name: 'Baby', birth_at: null });
+  /** his row was not found on Supabase at the last sign-in check */
+  babyMissing = $state(false);
   who = $state<Identity | null>(null);
   now = $state(Date.now());
   unsent = $state(0);
@@ -174,6 +215,72 @@ class AppState {
   sootherWeek = $derived<SootherWeek>(sootherWeek(this.input, this.habits, this.today));
   wean = $derived<WeanStatus>(weanStatus(this.input, this.habits, this.today));
 
+  // --- The baby --------------------------------------------------------------------
+
+  babyInput = $derived<BabyInput>({
+    sleeps: this.babySleeps,
+    feeds: this.feeds,
+    fussy: this.babyHabits.filter((h) => h.kind === 'fussy'),
+    birth_at: this.baby.birth_at,
+    timeZone: this.settings.time_zone,
+    now: this.minute
+  });
+  babyState = $derived<BabyNow>(babyNow(this.babyInput));
+  babyCurrent = $derived<Sleep | null>(
+    'sleep' in this.babyState ? (this.babySleeps.find((s) => s.id === (this.babyState as { sleep: { id: string } }).sleep.id) ?? null) : null
+  );
+  babyNorms = $derived(ageNorms(ageDays(this.baby.birth_at, this.minute)));
+  babyNext = $derived(nextSleep(this.babyInput, this.babyState));
+  babyPlan = $derived(planDay(this.babyInput, this.babyState));
+  babyTotals = $derived(sleepTotals(this.babyInput));
+  babyForgotten = $derived(forgotten(this.babyInput));
+  feed = $derived(feedStatus(this.babyInput, this.babyState));
+  fussy = $derived(fussyInsight(this.babyInput));
+  babyAlerts = $derived<Alert[]>(babyAlerts(this.babyInput));
+
+  /** What the toddler needs, for the badge on his name while the baby is on screen. */
+  toddlerAlerts = $derived.by<Alert[]>(() => {
+    const out: Alert[] = [];
+    const now = this.minute;
+    const tz = this.settings.time_zone;
+    const mins = (ms: number) => `${Math.max(1, Math.round(ms / 60_000))}m`;
+    if (this.unfinished.length) out.push({ level: 'now', text: 'Set wake time', tab: 'sleep' });
+    if (this.screen.running) out.push({ level: 'on', text: 'Screen on', tab: 'habits' });
+    if (this.soother.running) out.push({ level: 'on', text: 'Soother in', tab: 'habits' });
+    if (this.bath.due) {
+      const missed = this.bath.dueOn !== null && this.bath.dueOn < this.today;
+      out.push({ level: missed ? 'now' : 'soon', text: missed ? 'Bath missed' : 'Bath due', tab: 'bath' });
+    }
+    // Once the app takes him as napping or down for the night (nothing logged), the
+    // badge stays quiet: the log nudges at 3:30 and 9 p.m. ask for the real times.
+    const inside = (w: { start: number; end: number } | null) => Boolean(w && w.start <= now && now < w.end);
+    if (this.phase === 'awake' && !this.current && !inside(this.napAssumed) && !inside(this.nightAssumed)) {
+      const nap = this.napSuggestion;
+      const napped = this.sleepsOn(this.today).some((s) => s.kind === 'nap') || this.dayRow(this.today)?.no_nap;
+      if (nap && !napped) {
+        const inBed = atMinutes(this.today, nap.inBed, tz);
+        const upBy = atMinutes(this.today, nap.upBy, tz);
+        if (now >= inBed && now < upBy) out.push({ level: 'now', text: 'Nap time', tab: 'sleep' });
+        else if (now < inBed && now >= inBed - 15 * 60_000) out.push({ level: 'soon', text: `Nap in ${mins(inBed - now)}`, tab: 'sleep' });
+      }
+      const bed = this.bedtime;
+      if (bed) {
+        if (now >= bed.inBedBy) {
+          if (now < bed.windowEnd + 30 * 60_000) out.push({ level: 'now', text: 'Bedtime', tab: 'sleep' });
+        }
+        else if (now >= bed.routineAt) out.push({ level: 'now', text: 'Start routine', tab: 'sleep' });
+        else if (now >= bed.routineAt - 15 * 60_000) out.push({ level: 'soon', text: `Routine in ${mins(bed.routineAt - now)}`, tab: 'sleep' });
+      }
+    }
+    return out;
+  });
+  toddlerTop = $derived(topAlert(this.toddlerAlerts));
+  babyTop = $derived(topAlert(this.babyAlerts));
+
+  /** The growth tab shows whichever child is on screen. */
+  shownChild = $derived<Child>(ui.kid === 'baby' ? this.baby : this.child);
+  shownGrowth = $derived<Growth[]>(ui.kid === 'baby' ? this.babyGrowth : this.growth);
+
   wake = $derived<WakePlan | null>(
     this.current?.kind === 'night' ? planWake(this.input, this.current) : null
   );
@@ -182,6 +289,7 @@ class AppState {
   nightLook = $derived(
     this.settings.night_look === 'auto' &&
       (this.current?.kind === 'night' ||
+        (ui.kid === 'baby' && this.babyCurrent?.kind === 'night') ||
         (this.bedtime !== null && this.minute >= this.bedtime.routineAt) ||
         minutesOf(dateKey(this.minute, this.settings.time_zone), this.minute, this.settings.time_zone) < 5 * 60)
   );
@@ -190,6 +298,7 @@ class AppState {
     this.who = await identity();
     this.settings = await loadSettings();
     this.child = await loadChild();
+    this.baby = await loadBaby();
     await this.refresh();
     this.ready = true;
     setInterval(() => (this.now = Date.now()), 10_000);
@@ -287,8 +396,10 @@ class AppState {
     const householdId = membership.household_id as string;
 
     let remote;
+    let remoteBaby;
     try {
       remote = await fetchChild(householdId);
+      remoteBaby = await fetchBaby(householdId);
     } catch (error) {
       this.syncError = describeError(error);
       return;
@@ -299,21 +410,30 @@ class AppState {
     }
 
     const previous = this.who ?? (await identity());
-    const next: Identity = { household_id: householdId, child_id: remote.id, user_id: userId };
+    const next: Identity = {
+      household_id: householdId,
+      child_id: remote.id,
+      baby_id: remoteBaby?.id ?? previous.baby_id,
+      user_id: userId
+    };
 
     if (
       previous.household_id !== next.household_id ||
       previous.child_id !== next.child_id ||
+      previous.baby_id !== next.baby_id ||
       previous.user_id !== next.user_id
     ) {
       // Rows already up there for this household are left alone; only rows
       // logged before sign-in (or for another household) are re-pointed and queued.
+      // The baby's rows stay the baby's; everything else is the toddler's.
+      const kids = new Set([next.child_id, next.baby_id]);
       const stays = (row: { household_id: string; child_id: string; logged_by: string }) =>
-        row.household_id === next.household_id && row.child_id === next.child_id && row.logged_by !== 'local';
+        row.household_id === next.household_id && kids.has(row.child_id) && row.logged_by !== 'local';
+      const isBaby = (row: { child_id: string }) => row.child_id === previous.baby_id || row.child_id === next.baby_id;
       const repoint = <T extends { household_id: string; child_id: string; logged_by: string }>(row: T): T => ({
         ...row,
         household_id: next.household_id,
-        child_id: next.child_id,
+        child_id: isBaby(row) ? next.baby_id : next.child_id,
         logged_by: row.logged_by === 'local' ? next.user_id : row.logged_by,
         synced: 0 as const
       });
@@ -322,13 +442,16 @@ class AppState {
       // A date's id carries the child id, so those rows are re-keyed.
       const days = (await db.days.toArray()).filter((d) => !stays(d));
       await db.days.bulkDelete(days.map((d) => d.id));
-      await db.days.bulkPut(days.map((d) => ({ ...repoint(d), id: dayId(next.child_id, d.date) })));
+      await db.days.bulkPut(days.map((d) => { const r = repoint(d); return { ...r, id: dayId(r.child_id, d.date) }; }));
       const baths = (await db.baths.toArray()).filter((b) => !stays(b));
       await db.baths.bulkPut(baths.map(repoint));
       const habits = (await db.habits.toArray()).filter((h) => !stays(h));
       await db.habits.bulkPut(habits.map(repoint));
       const growth = (await db.growth.toArray()).filter((g) => !stays(g));
       await db.growth.bulkPut(growth.map(repoint));
+      // Every feed is the baby's.
+      const feeds = (await db.feeds.toArray()).filter((f) => !stays(f));
+      await db.feeds.bulkPut(feeds.map((f) => ({ ...repoint(f), child_id: next.baby_id })));
     }
 
     this.who = next;
@@ -341,6 +464,17 @@ class AppState {
     } else {
       this.child = { name: remote.name, birth_at: remote.birth_at };
       await saveChild(plain(this.child));
+    }
+
+    this.babyMissing = !remoteBaby;
+    if (remoteBaby) {
+      if (await getMeta('baby_dirty', false)) {
+        await pushChild(remoteBaby.id, this.baby);
+        await setMeta('baby_dirty', false);
+      } else {
+        this.baby = { name: remoteBaby.name, birth_at: remoteBaby.birth_at };
+        await saveBaby(plain(this.baby));
+      }
     }
     this.syncError = null;
   }
@@ -400,11 +534,21 @@ class AppState {
   }
 
   async refresh() {
-    this.sleeps = await liveSleeps();
-    this.days = await liveDays();
+    // The baby's rows carry his id; every other row is the toddler's, as it always was.
+    const babyId = this.who?.baby_id ?? null;
+    const isBaby = (row: { child_id: string }) => row.child_id === babyId;
+    const sleeps = await liveSleeps();
+    this.sleeps = sleeps.filter((s) => !isBaby(s));
+    this.babySleeps = sleeps.filter(isBaby);
+    this.days = (await liveDays()).filter((d) => !isBaby(d));
     this.baths = await liveBaths();
-    this.habits = await liveHabits();
-    this.growth = await liveGrowth();
+    const habits = await liveHabits();
+    this.habits = habits.filter((h) => !isBaby(h));
+    this.babyHabits = habits.filter(isBaby);
+    const growth = await liveGrowth();
+    this.growth = growth.filter((g) => !isBaby(g));
+    this.babyGrowth = growth.filter(isBaby);
+    this.feeds = await liveFeeds();
     this.unsent = await unsentCount();
     this.now = Date.now();
     void this.planReminders();
@@ -415,7 +559,12 @@ class AppState {
     const who = this.who;
     if (!supabase || !this.signedIn || !who || who.user_id === 'local') return;
     try {
+      // The toddler's first: should Supabase not know the baby's kinds yet, his still go up.
       await writeReminders(who.household_id, plannedReminders(this.input, this.child.name));
+      if (!this.babyMissing && (this.babySleeps.length || this.feeds.length)) {
+        const tz = this.settings.time_zone;
+        await writeReminders(who.household_id, babyReminders(this.babyInput, this.baby.name, (ms) => clockAt(ms, tz)));
+      }
     } catch {
       // The next refresh tries again; logging must never wait on reminders.
     }
@@ -427,6 +576,162 @@ class AppState {
     await this.refresh();
     void this.sync();
     return result;
+  }
+
+  /** The same, for the baby: his rows carry his id. */
+  private actBaby<T>(run: (who: Identity) => Promise<T>): Promise<T> {
+    return this.act((who) => run({ ...who, child_id: who.baby_id }));
+  }
+
+  // --- The baby's sleep ------------------------------------------------------------
+
+  /** Down in his crib or bassinet, not asleep yet. Night or nap follows the time and his day. */
+  babyPutDown() {
+    const kind = babyGuessKind(this.babyInput, Date.now());
+    const now = new Date().toISOString();
+    return this.actBaby((who) => createSleep(who, kind, { in_bed_at: now, place: 'bed' }));
+  }
+
+  /** Asleep now: the sleep he was put down for, or a new one (held, the car, the stroller). */
+  babyFellAsleep(kind?: SleepKind, place?: Place) {
+    const now = new Date().toISOString();
+    const cur = this.babyCurrent;
+    if (cur && !cur.asleep_at) return this.actBaby(() => updateSleep(cur.id, { asleep_at: now, ...(kind ? { kind } : {}) }));
+    const chosen = kind ?? babyGuessKind(this.babyInput, Date.now());
+    return this.actBaby((who) => createSleep(who, chosen, { asleep_at: now, place: place ?? null }));
+  }
+
+  babyNotSleeping() {
+    const cur = this.babyCurrent;
+    if (!cur) return;
+    return this.actBaby(() => deleteSleep(cur.id));
+  }
+
+  /** End a nap, or start a night waking. */
+  babyWoke() {
+    const cur = this.babyCurrent;
+    if (!cur) return;
+    const now = new Date().toISOString();
+    if (cur.kind !== 'night') return this.actBaby(() => updateSleep(cur.id, { woke_at: now }));
+    const wakings = plain(cur.wakings);
+    return this.actBaby(() => updateSleep(cur.id, { wakings: [...wakings, { start: now, end: null }] }));
+  }
+
+  babyBackAsleep() {
+    const cur = this.babyCurrent;
+    if (!cur) return;
+    const now = new Date().toISOString();
+    const wakings = plain(cur.wakings).map((w) => (w.end ? w : { ...w, end: now }));
+    return this.actBaby(() => updateSleep(cur.id, { wakings }));
+  }
+
+  /** The night is over. If he was already awake, it ended when that waking began. */
+  babyUpForTheDay() {
+    const cur = this.babyCurrent;
+    if (!cur) return;
+    const wakings = plain(cur.wakings);
+    const open = wakings.find((w) => !w.end);
+    const woke = open ? open.start : new Date().toISOString();
+    return this.actBaby(() => updateSleep(cur.id, { woke_at: woke, wakings: wakings.filter((w) => w !== open) }));
+  }
+
+  saveBabySleep(id: string | null, kind: SleepKind, draft: Partial<Sleep>) {
+    const fields = plain(draft);
+    if (id) return this.actBaby(() => updateSleep(id, { kind, ...fields }));
+    return this.actBaby((who) => createSleep(who, kind, fields));
+  }
+
+  /** The baby's sleeps that belong to a date, earliest first. */
+  babySleepsOn(date: DateKey): Sleep[] {
+    const tz = this.settings.time_zone;
+    return this.babySleeps
+      .filter((s) => (s.asleep_at || s.in_bed_at) && dayOf(s, tz) === date)
+      .sort((a, b) => Date.parse(a.asleep_at ?? a.in_bed_at!) - Date.parse(b.asleep_at ?? b.in_bed_at!));
+  }
+
+  // --- The baby's feeds ---------------------------------------------------------------
+
+  private runningFeed(): Feed | null {
+    const open = this.feed.running;
+    return open ? (this.feeds.find((f) => f.id === open.id) ?? null) : null;
+  }
+
+  /** The seconds so far, with the side that was running added in. */
+  private banked(f: Feed, at: number): Pick<Feed, 'left_sec' | 'right_sec'> {
+    const s = nursingSeconds(f, at);
+    return { left_sec: s.left, right_sec: s.right };
+  }
+
+  /**
+   * A side's button: starts a feed on that side, switches to it, or pauses it
+   * when it is the one running.
+   */
+  nurse(side: Side) {
+    const now = Date.now();
+    const iso = new Date(now).toISOString();
+    const f = this.runningFeed();
+    if (!f) {
+      return this.actBaby((who) =>
+        createFeed(who, { method: 'breast', start_at: iso, side, side_since: iso, last_side: side })
+      );
+    }
+    if (f.side === side) return this.actBaby(() => updateFeed(f.id, { ...this.banked(f, now), side: null, side_since: null }));
+    return this.actBaby(() => updateFeed(f.id, { ...this.banked(f, now), side, side_since: iso, last_side: side }));
+  }
+
+  /** Done nursing: the running side stops and the feed ends now. */
+  finishNursing() {
+    const f = this.runningFeed();
+    if (!f) return;
+    const now = Date.now();
+    return this.actBaby(() =>
+      updateFeed(f.id, { ...this.banked(f, now), side: null, side_since: null, end_at: new Date(now).toISOString() })
+    );
+  }
+
+  /** A bottle now (or a feed entered after the fact). */
+  addFeed(fields: FeedFields) {
+    const draft = plain(fields);
+    return this.actBaby((who) => createFeed(who, draft));
+  }
+
+  saveFeed(id: string, changes: Partial<Feed>) {
+    const draft = plain(changes);
+    return this.actBaby(() => updateFeed(id, draft));
+  }
+
+  removeFeed(id: string) {
+    return this.actBaby(() => deleteFeed(id));
+  }
+
+  /** A quick bottle of the usual amount. */
+  bottle(ml: number, milk: Milk) {
+    const iso = new Date().toISOString();
+    return this.addFeed({ method: 'bottle', start_at: iso, end_at: iso, bottle_ml: ml, milk });
+  }
+
+  // --- Fussy spells -------------------------------------------------------------------------
+
+  /** One tap: he is fussy now. */
+  logFussy(at: string = new Date().toISOString()) {
+    return this.actBaby((who) => createHabit(who, 'fussy', { start_at: at, end_at: at }));
+  }
+
+  async saveBaby(draft: Child) {
+    const next = plain(draft);
+    await saveBaby(next);
+    this.baby = next;
+    const who = this.who;
+    if (supabase && this.signedIn && who && who.user_id !== 'local' && !this.babyMissing) {
+      try {
+        await pushChild(who.baby_id, next);
+        await setMeta('baby_dirty', false);
+        return;
+      } catch {
+        // falls through to the flag, and goes up on the next sign-in
+      }
+    }
+    await setMeta('baby_dirty', true);
   }
 
   // --- Live logging -----------------------------------------------------------
@@ -549,7 +854,9 @@ class AppState {
 
   // --- Growth ---------------------------------------------------------------------
 
+  /** For whichever child is on screen. */
   addGrowth(fields: GrowthFields) {
+    if (ui.kid === 'baby') return this.actBaby((who) => createGrowth(who, fields));
     return this.act((who) => createGrowth(who, fields));
   }
 
@@ -710,8 +1017,9 @@ class AppState {
   }
 
   /** Every sleep, for the CSV export. */
-  allSleeps() {
-    return db.sleeps.toArray();
+  async allSleeps() {
+    const babyId = this.who?.baby_id;
+    return (await db.sleeps.toArray()).filter((s) => s.child_id !== babyId);
   }
 }
 
