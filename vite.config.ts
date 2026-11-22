@@ -9,6 +9,8 @@ export default defineConfig({
     svelte(),
     VitePWA({
       registerType: 'autoUpdate',
+      // Registered in src/lib/update.ts, which also checks for a new version on reopen.
+      injectRegister: false,
       includeAssets: ['apple-touch-icon.png'],
       manifest: {
         name: 'Sleep',

@@ -39,7 +39,7 @@
     const lastBottle = [...app.feeds].reverse().find((x) => x.method === 'bottle');
     method = f?.method ?? ui.feed?.method ?? 'bottle';
     start = toLocalInput(f?.start_at ?? new Date().toISOString(), tz);
-    ml = f?.bottle_ml ?? lastBottle?.bottle_ml ?? app.babyNorms.bottleMl[0];
+    ml = f?.bottle_ml ?? ui.feed?.ml ?? lastBottle?.bottle_ml ?? app.babyNorms.bottleMl[0];
     milk = f?.milk ?? lastBottle?.milk ?? 'formula';
     const secs = f ? nursingSeconds(f, Date.now()) : { left: 0, right: 0 };
     leftMin = Math.round(secs.left / 60);

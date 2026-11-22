@@ -15,7 +15,8 @@
 // Pure functions over plain rows, so the tests can drive the clock.
 import { netSleepMinutes, startMs, type SleepLike } from './engine';
 import type { Feed, Side } from './model';
-import { DAY_MIN, HOUR, MINUTE, addDays, atMinutes, dateKey, minutesOf, toMs, type DateKey } from './time';
+import { DAY_MIN, HOUR, MINUTE, addDays, atMinutes, dateKey, daysBetween, minutesOf, toMs, type DateKey } from './time';
+import { lmsAt, percentileOf, valueAtZ, zScore } from './growth';
 
 // --- Age ---------------------------------------------------------------------------------
 
@@ -625,6 +626,182 @@ export function feedStatus(input: BabyInput, now: BabyNow = babyNow(input)): Fee
   else if (input.now >= nextAt) status = 'due';
   else if (input.now >= nextAt - SOON_MIN * MINUTE) status = 'soon';
   return { ...base, nextAt, status };
+}
+
+// --- Feed amounts: was that enough? ------------------------------------------------------------------
+//
+// A rough check the parents asked for knowing it is a guess. What he needs:
+// 150-200 mL per kg of his weight a day until about 6 months (the NHS rough
+// guide; the AAP's 2.5 oz per lb is about 165), split over his usual number of
+// feeds. What he got: bottles as logged; nursing from the minutes on each side
+// at 3-7 mL a minute, counting at most 15 minutes a side, since most milk comes
+// early in a side. Kent et al. (Pediatrics 2006) weighed breastfeeds at 1-6
+// months: 76 g on average (0-240 g), 11 +/- 3 a day, so minutes say little on
+// their own. His weight gain is the real check, so the card shows it too.
+
+export type WeightRow = { measured_on: DateKey; weight_g: number | null; deleted_at?: string | null };
+
+export type WeightBasis = {
+  kg: number;
+  /** logged in the last 3 days; projected along his percentile from an older one; or WHO's median for his age */
+  source: 'logged' | 'projected' | 'typical';
+  on: DateKey | null;
+  fromKg: number | null;
+  percentile: number | null;
+};
+
+export type WeightGain = {
+  gPerDay: number;
+  since: DateKey;
+  /** grams a day that would have kept him on his percentile */
+  holdLine: number;
+  fromP: number;
+  toP: number;
+  /** dropped by more than two-thirds of a standard deviation (about one percentile line) */
+  falling: boolean;
+};
+
+export type FeedAmount = {
+  /** dismissal key: the last feed in the session, so a top-up brings the card back */
+  key: string;
+  session: FeedSession;
+  weight: WeightBasis;
+  feedsPerDay: number;
+  ownFeeds: boolean;
+  needMl: [number, number];
+  bottleMl: number;
+  /** nursing estimate, low / middle / high; null without nursing */
+  nurseMl: [number, number, number] | null;
+  gotMl: [number, number, number];
+  verdict: 'enough' | 'maybe' | 'short';
+  topUpMl: [number, number] | null;
+  gain: WeightGain | null;
+};
+
+export const NEED_ML_PER_KG: [number, number] = [150, 200];
+export const NURSE_ML_PER_MIN: [number, number, number] = [3, 5, 7];
+export const NURSE_SIDE_CAP_MIN = 15;
+
+const r5 = (x: number) => Math.round(x / 5) * 5;
+const up10 = (x: number) => Math.ceil(x / 10) * 10;
+
+function weighed(rows: WeightRow[], upTo: DateKey): (WeightRow & { weight_g: number })[] {
+  return rows
+    .filter((r): r is WeightRow & { weight_g: number } => !r.deleted_at && !!r.weight_g && r.measured_on <= upTo)
+    .sort((a, b) => a.measured_on.localeCompare(b.measured_on));
+}
+
+/** His weight today: the last weigh-in, carried forward along his own percentile once it is a few days old. */
+export function weightBasis(birth_at: string | null, rows: WeightRow[], now: number, tz: string): WeightBasis {
+  const today = dateKey(now, tz);
+  const birth = birth_at ? birth_at.slice(0, 10) : null;
+  const lmsToday = lmsAt('weight', birth ? daysBetween(birth, today) : 60);
+  const last = weighed(rows, today).at(-1);
+  if (last) {
+    const kg = last.weight_g / 1000;
+    const lmsThen = birth ? lmsAt('weight', daysBetween(birth, last.measured_on)) : null;
+    const z = lmsThen ? zScore(kg, lmsThen) : null;
+    const percentile = z === null ? null : percentileOf(z);
+    if (daysBetween(last.measured_on, today) > 3 && z !== null && lmsToday) {
+      return { kg: Math.round(valueAtZ(lmsToday, z) * 100) / 100, source: 'projected', on: last.measured_on, fromKg: kg, percentile };
+    }
+    return { kg, source: 'logged', on: last.measured_on, fromKg: kg, percentile };
+  }
+  const kg = lmsToday ? Math.round(valueAtZ(lmsToday, 0) * 100) / 100 : 5;
+  return { kg, source: 'typical', on: null, fromKg: null, percentile: lmsToday ? 50 : null };
+}
+
+/** Grams a day between his last weigh-in and one at least a week before it. */
+export function weightGain(birth_at: string | null, rows: WeightRow[], today: DateKey): WeightGain | null {
+  const birth = birth_at ? birth_at.slice(0, 10) : null;
+  if (!birth) return null;
+  const all = weighed(rows, today);
+  const b = all.at(-1);
+  const a = b && [...all].reverse().find((r) => daysBetween(r.measured_on, b.measured_on) >= 7);
+  if (!a || !b) return null;
+  const days = daysBetween(a.measured_on, b.measured_on);
+  const ageA = daysBetween(birth, a.measured_on);
+  const la = lmsAt('weight', ageA);
+  const lb = lmsAt('weight', daysBetween(birth, b.measured_on));
+  if (!la || !lb) return null;
+  const za = zScore(a.weight_g / 1000, la);
+  const zb = zScore(b.weight_g / 1000, lb);
+  return {
+    gPerDay: Math.round((b.weight_g - a.weight_g) / days),
+    since: a.measured_on,
+    holdLine: Math.round(((valueAtZ(lb, za) * 1000 - a.weight_g) / days)),
+    fromP: percentileOf(za),
+    toP: percentileOf(zb),
+    // Newborns lose weight for the first days and regain it by about two weeks: no flag from that stretch.
+    falling: ageA >= 14 && zb < za - 0.67
+  };
+}
+
+/** Feeds a day: his own count over the last two days once he has two days logged, else the usual at his age. */
+export function feedsPerDay(input: BabyInput): { perDay: number; own: boolean } {
+  const days = ageDays(input.birth_at, input.now) ?? 60;
+  const usual = days < 28 ? 10 : days < 91 ? 8 : days < 183 ? 7 : 6;
+  const sessions = feedSessions(input.feeds, input.now);
+  if (sessions.length && input.now - sessions[0].start >= 48 * HOUR) {
+    const n = sessions.filter((s) => s.start > input.now - 48 * HOUR).length / 2;
+    // Missed logs undercount, which would inflate each feed's share, so it never drops far below the usual.
+    return { perDay: clamp(Math.round(n), Math.max(6, usual - 2), 12), own: true };
+  }
+  return { perDay: usual, own: false };
+}
+
+/** Millilitres from nursing, low / middle / high, from the minutes on each side. */
+export function nursingMl(feeds: FeedLike[], now: number): [number, number, number] | null {
+  let min = 0;
+  let any = false;
+  for (const f of feeds) {
+    if (f.method !== 'breast') continue;
+    any = true;
+    const s = nursingSeconds(f, now);
+    min += Math.min(s.left / 60, NURSE_SIDE_CAP_MIN) + Math.min(s.right / 60, NURSE_SIDE_CAP_MIN);
+  }
+  if (!any) return null;
+  return NURSE_ML_PER_MIN.map((r) => r5(min * r)) as [number, number, number];
+}
+
+/** The check on his last feed, for four hours after it began; null while a side still runs. */
+export function feedAmount(input: BabyInput, rows: WeightRow[]): FeedAmount | null {
+  const session = feedSessions(input.feeds, input.now).at(-1);
+  if (!session) return null;
+  if (session.feeds.some((f) => f.method === 'breast' && !f.end_at)) return null;
+  if (input.now - session.start > 4 * HOUR) return null;
+
+  const weight = weightBasis(input.birth_at, rows, input.now, input.timeZone);
+  const { perDay, own } = feedsPerDay(input);
+  const dayLo = Math.min(NEED_ML_PER_KG[0] * weight.kg, 900);
+  const dayHi = Math.min(NEED_ML_PER_KG[1] * weight.kg, 1000);
+  const needMl: [number, number] = [r5(dayLo / perDay), r5(dayHi / perDay)];
+
+  const bottleMl = session.ml;
+  const nurseMl = nursingMl(session.feeds, input.now);
+  const gotMl: [number, number, number] = nurseMl
+    ? [bottleMl + nurseMl[0], bottleMl + nurseMl[1], bottleMl + nurseMl[2]]
+    : [bottleMl, bottleMl, bottleMl];
+
+  const shortBy = needMl[0] - gotMl[1];
+  const verdict: FeedAmount['verdict'] = shortBy <= 10 ? 'enough' : gotMl[2] >= needMl[0] ? 'maybe' : 'short';
+  const topUpMl: [number, number] | null =
+    verdict === 'enough' ? null : [up10(shortBy), Math.max(up10(shortBy), up10((needMl[0] + needMl[1]) / 2 - gotMl[1]))];
+
+  return {
+    key: `feedcheck:${session.feeds.at(-1)!.id}`,
+    session,
+    weight,
+    feedsPerDay: perDay,
+    ownFeeds: own,
+    needMl,
+    bottleMl,
+    nurseMl,
+    gotMl,
+    verdict,
+    topUpMl,
+    gain: weightGain(input.birth_at, rows, dateKey(input.now, input.timeZone))
+  };
 }
 
 // --- Fussy spells -----------------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 <script lang="ts">
   // The screens, at the foot where a thumb reaches them: the toddler's five, the
-  // baby's four. A dot marks a tab that needs a look: a screen on or the soother
+  // baby's four (Growth beside Feed, since his weight sets the feed check). A dot marks a tab that needs a look: a screen on or the soother
   // in, a bath due; for the baby, a feed due or running, or his nap window open.
   import { app } from '../state.svelte';
   import { TABS, ui, type Tab } from '../ui.svelte';

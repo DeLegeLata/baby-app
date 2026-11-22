@@ -28,6 +28,7 @@
   import BabyDayCard from './lib/components/BabyDayCard.svelte';
   import FussyCard from './lib/components/FussyCard.svelte';
   import FeedCard from './lib/components/FeedCard.svelte';
+  import FeedCheck from './lib/components/FeedCheck.svelte';
   import FeedSheet from './lib/components/FeedSheet.svelte';
   import BabyHistory from './lib/components/BabyHistory.svelte';
   import BabyActionBar from './lib/components/BabyActionBar.svelte';
@@ -195,6 +196,7 @@
 
   {#if ui.kid === 'baby'}
     {#if ui.tab === 'feed'}
+      <FeedCheck />
       <FeedCard />
     {:else if ui.tab === 'growth'}
       <GrowthView />

@@ -6,8 +6,13 @@ import {
   babyGuessKind,
   babyNow,
   babyReminders,
+  feedAmount,
   feedSessions,
   feedStatus,
+  feedsPerDay,
+  nursingMl,
+  weightBasis,
+  weightGain,
   fussyInsight,
   learnWindows,
   napWindow,
@@ -300,5 +305,73 @@ describe('fussy spells', () => {
     // 8:55 is 1 h 55 min after 7:00 and 12:30 is 2 h 30 min after 10:00: both past 105 min
     expect(f.overtired).toBe(2);
     expect(f.lines.length).toBeGreaterThan(1);
+  });
+});
+
+describe('was that feed enough', () => {
+  const day = '2026-11-22';
+  const w = (measured_on: string, weight_g: number) => ({ measured_on, weight_g, deleted_at: null });
+
+  it('estimates nursing from the minutes, counting at most 15 a side', () => {
+    expect(nursingMl([nurse(day, '10:00', 10, 20, 'right')], at(day, '11:00'))).toEqual([75, 125, 175]);
+    expect(nursingMl([bottle(day, '10:00')], at(day, '11:00'))).toBeNull();
+  });
+
+  it('takes his weight from the last weigh-in, carried along his percentile once old', () => {
+    const now = at(day, '12:00');
+    expect(weightBasis(BIRTH, [w('2026-11-21', 5400)], now, TZ)).toMatchObject({ kg: 5.4, source: 'logged' });
+    const old = weightBasis(BIRTH, [w('2026-11-01', 4800)], now, TZ);
+    expect(old.source).toBe('projected');
+    expect(old.kg).toBeGreaterThan(5.2);
+    const none = weightBasis(BIRTH, [], now, TZ);
+    expect(none.source).toBe('typical');
+    expect(none.kg).toBeGreaterThan(4.5);
+    expect(none.kg).toBeLessThan(6);
+  });
+
+  it('calls a small bottle short, and enough once a top-up joins the feed', () => {
+    const rows = [w('2026-11-21', 5400)];
+    const first = bottle(day, '10:00', 60);
+    const a = feedAmount(input(at(day, '10:15'), [], [first]), rows)!;
+    // 5.4 kg x 150 mL a day (810), and 200 capped at the 1000 a day most babies top out at, over 8 feeds at 7 weeks
+    expect(a.needMl).toEqual([100, 125]);
+    expect(a.feedsPerDay).toBe(8);
+    expect(a.verdict).toBe('short');
+    expect(a.topUpMl).toEqual([40, 60]);
+    const b = feedAmount(input(at(day, '10:25'), [], [first, bottle(day, '10:20', 50)]), rows)!;
+    expect(b.verdict).toBe('enough');
+    expect(b.topUpMl).toBeNull();
+    expect(b.key).not.toBe(a.key);
+  });
+
+  it('says nursing might be short when the estimate straddles the need', () => {
+    const a = feedAmount(input(at(day, '10:30'), [], [nurse(day, '10:00', 8, 6, 'right')]), [w('2026-11-21', 5400)])!;
+    expect(a.nurseMl).toEqual([40, 70, 100]);
+    expect(a.verdict).toBe('maybe');
+    expect(a.topUpMl).toEqual([30, 50]);
+  });
+
+  it('waits while a side runs and lets the card go after four hours', () => {
+    const running = { ...nurse(day, '10:00', 5, 0, 'left'), end_at: null, side: 'left' as const, side_since: iso(day, '10:05') };
+    expect(feedAmount(input(at(day, '10:10'), [], [running]), [])).toBeNull();
+    expect(feedAmount(input(at(day, '14:30'), [], [bottle(day, '10:00')]), [])).toBeNull();
+  });
+
+  it('counts his own feeds a day once two days are logged', () => {
+    const feeds = [];
+    for (let d = 19; d <= 22; d++) for (const c of ['01:00', '04:00', '07:00', '10:00', '13:00', '16:00', '19:00', '22:00']) feeds.push(bottle(`2026-11-${d}`, c));
+    expect(feedsPerDay(input(at(day, '23:00'), [], feeds))).toEqual({ perDay: 8, own: true });
+    expect(feedsPerDay(input(at(day, '23:00'), [], feeds.slice(-3)))).toEqual({ perDay: 8, own: false });
+  });
+
+  it('measures his gain against holding his percentile, and flags a fall across a line', () => {
+    const ok = weightGain(BIRTH, [w('2026-11-01', 4800), w('2026-11-15', 5300)], day)!;
+    expect(ok.gPerDay).toBe(36);
+    expect(ok.falling).toBe(false);
+    const flat = weightGain(BIRTH, [w('2026-11-01', 5000), w('2026-11-21', 5000)], day)!;
+    expect(flat.gPerDay).toBe(0);
+    expect(flat.holdLine).toBeGreaterThan(20);
+    expect(flat.falling).toBe(true);
+    expect(weightGain(BIRTH, [w('2026-11-20', 5000)], day)).toBeNull();
   });
 });

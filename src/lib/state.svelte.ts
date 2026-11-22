@@ -45,6 +45,7 @@ import {
   babyGuessKind,
   babyNow,
   babyReminders,
+  feedAmount,
   feedStatus,
   forgotten,
   fussyInsight,
@@ -55,7 +56,8 @@ import {
   topAlert,
   type Alert,
   type BabyInput,
-  type BabyNow
+  type BabyNow,
+  type FeedAmount
 } from './baby';
 import { clockAt } from './format';
 import { ui } from './ui.svelte';
@@ -235,6 +237,8 @@ class AppState {
   babyTotals = $derived(sleepTotals(this.babyInput));
   babyForgotten = $derived(forgotten(this.babyInput));
   feed = $derived(feedStatus(this.babyInput, this.babyState));
+  /** whether his last feed looks like enough for his weight: a rough guess, shown after a feed */
+  feedCheck = $derived<FeedAmount | null>(feedAmount(this.babyInput, this.babyGrowth));
   fussy = $derived(fussyInsight(this.babyInput));
   babyAlerts = $derived<Alert[]>(babyAlerts(this.babyInput));
 
@@ -244,7 +248,13 @@ class AppState {
     const now = this.minute;
     const tz = this.settings.time_zone;
     const mins = (ms: number) => `${Math.max(1, Math.round(ms / 60_000))}m`;
-    if (this.unfinished.length) out.push({ level: 'now', text: 'Set wake time', tab: 'sleep' });
+    // Only the sleeps whose note is still up: one swiped away keeps its assumed end, so it stops asking.
+    const open = this.unfinished.filter((u) => !ui.isDismissed(`end:${u.sleep.id}`));
+    if (open.length === 1) {
+      const s = open[0].sleep;
+      const day = new Date(Date.parse(s.asleep_at ?? s.in_bed_at!)).toLocaleDateString('en-CA', { weekday: 'short', timeZone: tz });
+      out.push({ level: 'now', text: `Wake time: ${day} ${s.kind}`, tab: 'sleep' });
+    } else if (open.length > 1) out.push({ level: 'now', text: `${open.length} wake times`, tab: 'sleep' });
     if (this.screen.running) out.push({ level: 'on', text: 'Screen on', tab: 'habits' });
     if (this.soother.running) out.push({ level: 'on', text: 'Soother in', tab: 'habits' });
     if (this.bath.due) {

@@ -14,7 +14,7 @@ const KID_KEY = 'shown-child';
 /** The tabs each child has, in order. */
 export const TABS: Record<Kid, Tab[]> = {
   toddler: ['sleep', 'habits', 'bath', 'growth', 'history'],
-  baby: ['sleep', 'feed', 'history', 'growth']
+  baby: ['sleep', 'feed', 'growth', 'history']
 };
 
 function readKid(): Kid {
@@ -44,7 +44,7 @@ class Ui {
   /** the baby's "Fell asleep" sheet */
   babyAsleep = $state(false);
   /** the feed sheet: a new earlier feed (id null) or one to edit */
-  feed = $state<{ id: string | null; method: FeedMethod } | null>(null);
+  feed = $state<{ id: string | null; method: FeedMethod; ml?: number } | null>(null);
   sleep = $state<SleepDraft | null>(null);
   day = $state<DateKey | null>(null);
   settings = $state(false);
@@ -56,6 +56,22 @@ class Ui {
   habit = $state<{ id: string | null; kind: 'screen' | 'soother' } | null>(null);
   /** the growth sheet: a new measurement (id null) or one to edit */
   growth = $state<{ id: string | null } | null>(null);
+
+  /** whether any sheet is open: a new version waits until it closes, so nothing half-entered is lost */
+  get sheetOpen(): boolean {
+    return !!(
+      this.babyAsleep ||
+      this.feed ||
+      this.sleep ||
+      this.day ||
+      this.settings ||
+      this.asleep ||
+      this.report ||
+      this.bath ||
+      this.habit ||
+      this.growth
+    );
+  }
 
   /**
    * "Set the real time" notes put away on this phone: the assumed time stands

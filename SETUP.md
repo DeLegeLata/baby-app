@@ -188,8 +188,12 @@ the browser; there is no app store step.
 
 Then sign in with that parent's email and password from step 4. Each phone keeps
 working with no signal and catches up when it reconnects. A new version arrives
-on its own the next time the app is opened; if one ever seems stuck, close the
-app fully and open it again.
+on its own: the app checks every time it comes back on screen (and hourly while
+open), then reloads into it within a few seconds once no sheet is open and nothing
+is being typed (`src/lib/update.ts`). Before 2026-11-22 a downloaded version sat
+waiting until the app was fully closed, which an iPhone rarely does on its own;
+if a phone still seems stuck on an older copy, swipe the app away in the app
+switcher and open it again.
 
 ## How the predictions work
 
@@ -372,6 +376,17 @@ else stays the toddler's. The logic is all in `src/lib/baby.ts`, with its tests 
   or in the evening.
 - **No assumed times for him.** If he has been up more than twice the longest
   normal stretch, the card asks for the missing sleep instead.
+- **Was that feed enough?** (`feedAmount` in `baby.ts`, `FeedCheck.svelte`). For
+  4 hours after a feed, a card on the Feed tab compares what he got with what
+  he needs. Need: 150-200 mL per kg a day (NHS rough guide; capped at 900-1000
+  mL a day) over his feeds a day (his own count over the last 2 days, else 10 /
+  8 / 7 / 6 by age). Weight: the last weigh-in on his Growth tab, carried along
+  his percentile once over 3 days old, else WHO's median for his age. Got:
+  bottles as logged, nursing at 3-7 mL a minute with at most 15 minutes a side
+  counted. Short or maybe-short offers a top-up and a "Log a top-up bottle"
+  button; a top-up within the feed redoes the check. With two weigh-ins a week
+  or more apart it shows grams a day against holding his percentile, and flags
+  a drop of more than 0.67 SD. Swipe or × puts it away on that phone.
 
 Supabase needs the `feeds` table, the widened checks and his `babies` row: they
 are in `supabase/toddler.sql` (run before publishing any change that needs them).

@@ -9,8 +9,18 @@
     label = 'Set the real time',
     onfix,
     banner = false,
+    card = false,
+    closeLabel = 'Dismiss, keep the assumed time',
     children
-  }: { key: string; label?: string; onfix: () => void; banner?: boolean; children: Snippet } = $props();
+  }: {
+    key: string;
+    label?: string;
+    onfix?: () => void;
+    banner?: boolean;
+    card?: boolean;
+    closeLabel?: string;
+    children: Snippet;
+  } = $props();
 
   let dx = $state(0);
   let startX: number | null = null;
@@ -47,6 +57,7 @@
   <div
     class="note"
     class:banner
+    class:card
     style:transform="translateX({dx}px)"
     style:opacity={1 - Math.min(Math.abs(dx) / 200, 0.7)}
     style:transition={dx === 0 ? 'transform 0.2s, opacity 0.2s' : 'none'}
@@ -58,9 +69,9 @@
   >
     <div class="spread">
       <div class="text">{@render children()}</div>
-      <button class="ghost close" aria-label="Dismiss, keep the assumed time" onclick={() => ui.dismiss(key)}>×</button>
+      <button class="ghost close" aria-label={closeLabel} onclick={() => ui.dismiss(key)}>×</button>
     </div>
-    <button onclick={onfix}>{label}</button>
+    {#if onfix}<button onclick={onfix}>{label}</button>{/if}
   </div>
 {/if}
 
