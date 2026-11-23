@@ -131,6 +131,48 @@ function liveSleeps(sleeps: SleepLike[]): SleepLike[] {
 
 const isNight = (s: SleepLike) => s.kind === 'night';
 
+/** How far ahead of the app's clock a logged time may be and still count as "now". */
+export const CLOCK_SLACK = 2 * MINUTE;
+
+/**
+ * The clock his cards run on. The app's clock only moves once a minute, so a tap
+ * made at 6:36:09 is seconds ahead of it (and the other phone's clock can be a
+ * little ahead too). Left alone, a nap just ended would not count yet and he would
+ * read as up since the nap before. So the clock steps forward to the newest thing
+ * logged, when that is no more than two minutes ahead.
+ */
+export function babyClock(
+  clock: number,
+  sleeps: SleepLike[],
+  feeds: FeedLike[],
+  fussy: { start_at: string; deleted_at: string | null }[]
+): number {
+  let latest = clock;
+  const see = (stamp: string | null | undefined) => {
+    if (!stamp) return;
+    const t = toMs(stamp);
+    if (t > latest && t <= clock + CLOCK_SLACK) latest = t;
+  };
+  for (const s of sleeps) {
+    if (s.deleted_at) continue;
+    see(s.in_bed_at);
+    see(s.asleep_at);
+    see(s.woke_at);
+    for (const w of s.wakings ?? []) {
+      see(w.start);
+      see(w.end);
+    }
+  }
+  for (const f of feeds) {
+    if (f.deleted_at) continue;
+    see(f.start_at);
+    see(f.end_at);
+    see(f.side_since);
+  }
+  for (const h of fussy) if (!h.deleted_at) see(h.start_at);
+  return latest;
+}
+
 export type BabyNow =
   | { state: 'unknown' }
   | { state: 'awake'; since: number }

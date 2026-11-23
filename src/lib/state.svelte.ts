@@ -43,6 +43,7 @@ import {
   ageNorms,
   babyAlerts,
   babyGuessKind,
+  babyClock,
   babyNow,
   babyReminders,
   feedAmount,
@@ -219,13 +220,17 @@ class AppState {
 
   // --- The baby --------------------------------------------------------------------
 
-  babyInput = $derived<BabyInput>({
-    sleeps: this.babySleeps,
-    feeds: this.feeds,
-    fussy: this.babyHabits.filter((h) => h.kind === 'fussy'),
-    birth_at: this.baby.birth_at,
-    timeZone: this.settings.time_zone,
-    now: this.minute
+  babyInput = $derived.by<BabyInput>(() => {
+    const fussy = this.babyHabits.filter((h) => h.kind === 'fussy');
+    return {
+      sleeps: this.babySleeps,
+      feeds: this.feeds,
+      fussy,
+      birth_at: this.baby.birth_at,
+      timeZone: this.settings.time_zone,
+      // The minute, stepped forward to anything just logged, so a tap counts at once.
+      now: babyClock(this.minute, this.babySleeps, this.feeds, fussy)
+    };
   });
   babyState = $derived<BabyNow>(babyNow(this.babyInput));
   babyCurrent = $derived<Sleep | null>(

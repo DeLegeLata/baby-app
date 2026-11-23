@@ -3,6 +3,7 @@ import {
   ageNorms,
   ageDays,
   babyAlerts,
+  babyClock,
   babyGuessKind,
   babyNow,
   babyReminders,
@@ -305,6 +306,38 @@ describe('fussy spells', () => {
     // 8:55 is 1 h 55 min after 7:00 and 12:30 is 2 h 30 min after 10:00: both past 105 min
     expect(f.overtired).toBe(2);
     expect(f.lines.length).toBeGreaterThan(1);
+  });
+});
+
+describe('a tap counts at once', () => {
+  // His real evening of 2026-11-22: a nap ended 5:14 p.m., the next ran 6:00:02 to 6:36:09 p.m.
+  const day = '2026-11-22';
+  const secs = (clock: string, s: number) => new Date(at(day, clock) + s * 1000).toISOString();
+  const naps = [
+    sleep('nap', day, '15:54', day, '17:14'),
+    sleep('nap', day, '18:00', day, '18:36', { asleep_at: secs('18:00', 2), woke_at: secs('18:36', 9) })
+  ];
+  const minute = at(day, '18:36'); // the app's clock, which only moves once a minute
+
+  it('reads as just woken, not up since the nap before', () => {
+    // On the bare minute the 6:36:09 wake is still "ahead", which is what he saw: up since 5:14.
+    expect(babyNow(input(minute, naps))).toEqual({ state: 'awake', since: at(day, '17:14') });
+    const now = babyClock(minute, naps, [], []);
+    expect(now).toBe(at(day, '18:36') + 9000);
+    expect(babyNow(input(now, naps))).toEqual({ state: 'awake', since: at(day, '18:36') + 9000 });
+  });
+
+  it('counts a bottle logged seconds ago, and leaves the clock alone otherwise', () => {
+    const fed = { ...bottle(day, '18:36', 90), start_at: secs('18:36', 40), end_at: secs('18:36', 40) };
+    expect(babyClock(minute, [], [fed], [])).toBe(at(day, '18:36') + 40_000);
+    expect(babyClock(at(day, '18:50'), naps, [fed], [])).toBe(at(day, '18:50'));
+  });
+
+  it('does not jump to a time entered well ahead, or to a deleted row', () => {
+    const ahead = sleep('nap', day, '18:00', day, '18:45');
+    expect(babyClock(minute, [ahead], [], [])).toBe(minute);
+    const gone = sleep('nap', day, '18:00', day, '18:36', { woke_at: secs('18:36', 9), deleted_at: secs('18:36', 20) });
+    expect(babyClock(minute, [gone], [], [])).toBe(minute);
   });
 });
 
