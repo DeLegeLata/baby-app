@@ -11,7 +11,8 @@
     screen: 'Screen time',
     soother: 'Soother',
     wean: 'Weaning stage',
-    fussy: 'Fussy spell'
+    fussy: 'Fussy spell',
+    tummy: 'Tummy time'
   };
 
   let dialog = $state<HTMLDialogElement | null>(null);

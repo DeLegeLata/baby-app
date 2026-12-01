@@ -45,6 +45,11 @@
     st.state === 'asleep' && cur && cur.kind !== 'night' && norms.ageDays >= 56 && netSleepMinutes(cur, app.now) > norms.napCap
   );
   const openWaking = $derived(cur?.wakings?.find((w) => !w.end) ?? null);
+  /** the sleep he is up from, when the app filled in its end (or the whole sleep) */
+  const upFromGuess = $derived(
+    st.state === 'awake' && app.babyShownSleeps.some((s) => s.guess && s.woke_at && Date.parse(s.woke_at) === st.since)
+  );
+  const curGuessed = $derived(Boolean(cur?.guess?.made || cur?.guess?.asleep));
 </script>
 
 <section class="card status">
@@ -54,7 +59,9 @@
       {:else if st.state === 'awake'}Awake
       {:else if st.state === 'settling' && cur}Down for {cur.kind === 'night' ? 'the night' : 'a nap'}, not asleep yet
       {:else if st.state === 'waking'}Awake in the night
-      {:else if cur}{cur.kind === 'night' ? 'Asleep for the night' : KIND_LABEL[cur.kind]}{cur.place ? ` · ${PLACE_LABEL[cur.place]}` : ''}
+      {:else if cur}{cur.kind === 'night' ? 'Asleep for the night' : KIND_LABEL[cur.kind]}{cur.place ? ` · ${PLACE_LABEL[cur.place]}` : ''}{curGuessed
+          ? ' (assumed)'
+          : ''}
       {/if}
     </p>
     <span class="tag">{ageLabelOf(app.baby.birth_at ? norms.ageDays : null)}</span>
@@ -69,7 +76,7 @@
     <button class="link" onclick={() => ui.newSleep({}, true)}>Or add his last sleep from earlier</button>
   {:else if st.state === 'awake'}
     <p class="big">Up {since(app.now - st.since)}</p>
-    <p class="muted">since {tidy(`${at(st.since)}.`)}</p>
+    <p class="muted">since {tidy(`${at(st.since)}`)}{upFromGuess ? ' (assumed: nobody marked him awake)' : ''}.</p>
     {#if next?.stale}
       <p class="flag">That is much longer than babies his age usually stay awake.</p>
       <p class="muted">If he slept since {tidy(`${at(st.since)},`)} add that sleep so his windows are right.</p>
@@ -109,19 +116,15 @@
     {#if cur.kind !== 'night' && restOfDay}<p class="muted">{restOfDay}</p>{/if}
   {/if}
 
-  {#if cur}
+  {#if cur && cur.guess?.made}
+    <p class="muted">Nothing was logged, so this is his usual pattern. Tap <b>Woke up</b> when he wakes, or set the real times.</p>
+    <button class="ghost" onclick={() => ui.fixBabySleep(cur)}>Set the real times</button>
+  {:else if cur}
     <div class="chips" style="margin-top: 8px" role="group" aria-label="Kind of sleep">
       {#each ['nap', 'night'] as const as kind}
         <button aria-pressed={cur.kind === kind} onclick={() => app.saveBabySleep(cur.id, kind, {})}>{KIND_LABEL[kind]}</button>
       {/each}
-      <button class="ghost" onclick={() => ui.editSleep(cur.id, {}, true)}>Edit</button>
+      <button class="ghost" onclick={() => ui.fixBabySleep(cur)}>Edit</button>
     </div>
   {/if}
-
-  {#each app.babyForgotten as s (s.id)}
-    <p class="muted">
-      A {KIND_LABEL[s.kind].toLowerCase()} from {tidy(`${at(Date.parse(s.asleep_at ?? s.in_bed_at!))}`)} was never ended.
-      <button class="link" onclick={() => ui.editSleep(s.id, {}, true)}>Set the wake time</button>
-    </p>
-  {/each}
 </section>

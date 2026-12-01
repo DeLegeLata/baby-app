@@ -32,6 +32,10 @@
   import FeedSheet from './lib/components/FeedSheet.svelte';
   import BabyHistory from './lib/components/BabyHistory.svelte';
   import BabyActionBar from './lib/components/BabyActionBar.svelte';
+  import FeedStrip from './lib/components/FeedStrip.svelte';
+  import GuessCard from './lib/components/GuessCard.svelte';
+  import TummyCard from './lib/components/TummyCard.svelte';
+  import Toast from './lib/components/Toast.svelte';
   import { since } from './lib/format';
   import { addDays, atMinutes } from './lib/time';
   import { ASSUME } from './lib/engine';
@@ -42,8 +46,11 @@
   // entered. It comes in the address when the app was closed, or as a message
   // from the service worker when it was already open (public/push-sw.js).
   // The baby's feed and nap nudges open his Feed or Sleep tab.
-  type Nudge = { kind: 'log_wake' | 'log_nap' | 'log_bed' | 'baby_feed' | 'baby_nap'; date: string };
-  const NUDGES = ['log_wake', 'log_nap', 'log_bed', 'baby_feed', 'baby_nap'];
+  type Nudge = {
+    kind: 'log_wake' | 'log_nap' | 'log_bed' | 'baby_feed' | 'baby_nap' | 'baby_tummy' | 'screen_check';
+    date: string;
+  };
+  const NUDGES = ['log_wake', 'log_nap', 'log_bed', 'baby_feed', 'baby_nap', 'baby_tummy', 'screen_check'];
 
   function asNudge(kind: unknown, date: unknown): Nudge | null {
     return typeof kind === 'string' &&
@@ -63,12 +70,84 @@
 
   let nudge = $state<Nudge | null>(nudgeFromAddress());
 
+  // A one-tap action from outside the app: a button on a notification
+  // ("Screen off", "Still on") or a home-screen shortcut (long-press the icon).
+  // It comes as ?do= in the address, or as a message from the service worker.
+  const DOS = [
+    'screen',
+    'screen_off',
+    'screen_still_on',
+    'screen_open',
+    'tummy',
+    'tummy_start',
+    'tummy_done',
+    'tummy_open',
+    'nurse_done',
+    'fussy',
+    'feed'
+  ] as const;
+  type Do = (typeof DOS)[number];
+  const asDo = (v: unknown): Do | null => (typeof v === 'string' && (DOS as readonly string[]).includes(v) ? (v as Do) : null);
+
+  function doFromAddress(): Do | null {
+    const params = new URLSearchParams(location.search);
+    const found = asDo(params.get('do'));
+    if (found) window.history.replaceState(null, '', location.pathname + location.hash);
+    return found;
+  }
+
+  let doing = $state<Do | null>(doFromAddress());
+
+  $effect(() => {
+    const found = doing;
+    if (!found || !app.ready) return;
+    doing = null;
+    untrack(() => void runDo(found));
+  });
+
+  async function runDo(what: Do) {
+    switch (what) {
+      case 'screen':
+        ui.showKid('toddler', 'habits');
+        return app.screen.running ? app.stopHabit('screen') : app.startHabit('screen');
+      case 'screen_off':
+        ui.showKid('toddler', 'habits');
+        return app.stopHabit('screen');
+      case 'screen_still_on':
+        ui.showKid('toddler', 'habits');
+        return app.screenStillOn();
+      case 'tummy':
+        ui.showKid('baby', 'habits');
+        return app.tummy.running ? app.stopTummy() : app.startTummy();
+      case 'tummy_start':
+        ui.showKid('baby', 'habits');
+        return app.startTummy();
+      case 'tummy_done':
+        ui.showKid('baby', 'habits');
+        return app.stopTummy();
+      case 'nurse_done':
+        ui.showKid('baby', 'feed');
+        return app.finishNursing();
+      case 'fussy':
+        ui.showKid('baby', 'sleep');
+        return app.logFussy();
+      case 'screen_open':
+        return ui.showKid('toddler', 'habits');
+      case 'tummy_open':
+        return ui.showKid('baby', 'habits');
+      case 'feed':
+        return ui.showKid('baby', 'feed');
+    }
+  }
+
   $effect(() => {
     const sw = navigator.serviceWorker;
     if (!sw) return;
     const onMessage = (e: MessageEvent) => {
       const found = asNudge(e.data?.open?.kind, e.data?.open?.date);
       if (found) nudge = found;
+      const act = asDo(e.data?.do);
+      if (act) doing = act;
     };
     sw.addEventListener('message', onMessage);
     sw.startMessages();
@@ -84,6 +163,8 @@
 
   async function openNudge({ kind, date }: Nudge) {
     if (kind === 'baby_feed' || kind === 'baby_nap') return ui.showKid('baby', kind === 'baby_feed' ? 'feed' : 'sleep');
+    if (kind === 'baby_tummy') return ui.showKid('baby', 'habits');
+    if (kind === 'screen_check') return ui.showKid('toddler', 'habits');
     ui.showKid('toddler', 'sleep');
     const tz = app.settings.time_zone;
     const at = (d: string, min: number) => atMinutes(d, min, tz);
@@ -160,7 +241,7 @@
 
   {#if installEvent}
     <p class="banner">
-      Add Sleep to this phone's home screen so it opens like an app.
+      Add Kids to this phone's home screen so it opens like an app.
       <button class="primary" onclick={install}>Install app</button>
     </p>
   {/if}
@@ -198,12 +279,16 @@
     {#if ui.tab === 'feed'}
       <FeedCheck />
       <FeedCard />
+    {:else if ui.tab === 'habits'}
+      <TummyCard />
     {:else if ui.tab === 'growth'}
       <GrowthView />
     {:else if ui.tab === 'history'}
       <BabyHistory />
     {:else}
       <BabyStatusCard />
+      <FeedStrip />
+      <GuessCard />
       <BabyDayCard />
       <FussyCard />
     {/if}
@@ -242,6 +327,7 @@
 
 <!-- The sleep buttons on every tab, so bedtime is one tap from anywhere; the tabs under them. -->
 <div class="dock no-print">
+  <Toast />
   {#if ui.kid === 'baby'}
     <BabyActionBar />
   {:else}

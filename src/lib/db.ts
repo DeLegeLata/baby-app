@@ -329,7 +329,7 @@ export async function createHabit(
   kind: HabitKind,
   fields: Pick<Habit, 'start_at'> & Partial<Pick<Habit, 'end_at' | 'stage' | 'note'>>
 ): Promise<Habit> {
-  const habit: Habit = { id: crypto.randomUUID(), kind, end_at: null, stage: null, note: null, ...fields, ...stamp(who) };
+  const habit: Habit = { id: crypto.randomUUID(), kind, end_at: null, stage: null, note: null, checked_at: null, ...fields, ...stamp(who) };
   await db.habits.put(habit);
   return habit;
 }

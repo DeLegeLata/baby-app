@@ -1,7 +1,7 @@
 // The CSV export: every sleep, one row each, times in the household zone.
 import { dayOf, netSleepMinutes, wakingMinutes } from './engine';
 import { toLocalInput } from './format';
-import { ACTIVITY_LABEL, type Sleep } from './model';
+import { ACTIVITY_LABEL, type Feed, type Sleep } from './model';
 
 const COLUMNS = [
   'date',
@@ -71,4 +71,26 @@ export async function saveFile(name: string, text: string, type = 'text/csv') {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+const FEED_COLUMNS = ['date', 'start', 'end', 'method', 'left_min', 'right_min', 'bottle_ml', 'milk', 'note', 'deleted'];
+
+/** Every feed, one row each, times in the household zone. */
+export function feedsCsv(feeds: Feed[], timeZone: string): string {
+  const local = (iso: string | null) => (iso ? toLocalInput(iso, timeZone).replace('T', ' ') : '');
+  const rows = [...feeds]
+    .sort((a, b) => Date.parse(a.start_at) - Date.parse(b.start_at))
+    .map((f) => [
+      local(f.start_at).slice(0, 10),
+      local(f.start_at),
+      local(f.end_at),
+      f.method,
+      f.method === 'breast' ? Math.round((f.left_sec ?? 0) / 60) : '',
+      f.method === 'breast' ? Math.round((f.right_sec ?? 0) / 60) : '',
+      f.bottle_ml ?? '',
+      f.milk ?? '',
+      f.note,
+      f.deleted_at ? 'yes' : ''
+    ]);
+  return [FEED_COLUMNS, ...rows].map((r) => r.map(cell).join(',')).join('\n') + '\n';
 }

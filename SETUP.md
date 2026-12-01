@@ -318,6 +318,14 @@ version is published, or sync stops with a message saying so.
   it suggests the next stage. Only a parent moves it, forward or back, or
   stops it. Stage changes are rows in `habits` (kind `wean`), so both phones
   agree.
+- **The countdown and "Is the TV still on?"** (added 2026-12-01, `habits.ts`).
+  The Screens card counts down what is left of the hour while a screen is on,
+  then counts up past it in red. 30 minutes after a screen starts (or after
+  the last "Still on"), both phones get a `screen_check` nudge with Still on
+  and Screen off buttons (Android; an iPhone opens the card). No answer in 15
+  minutes and it counts as off at the 30-minute mark, marked "(off assumed)";
+  "It's still on" brings it back. "Still on" stores `habits.checked_at`. A
+  daytime soother follows the same rule without the nudge.
 - **History.** "Screens and the soother" compares nights with a screen in the
   hour before bed, and days over 1 hour, against the rest since screens were
   first logged. It also compares sleeps with the soother against those without.
@@ -350,7 +358,8 @@ screen shows what needs a look there: red for now (a feed due, nap time, a bath
 missed), amber for soon (within 15 minutes), blue for a timer running (a screen,
 the soother, nursing). Tapping it opens the tab that thing is on.
 
-His screens are Sleep, Feed, History and Growth (no screens, soother or bath).
+His screens are Sleep, Feed, Habits (tummy time), Growth and History (no
+screens, soother or bath).
 His rows carry his own `child_id` (his row in `babies`, role `baby`); everything
 else stays the toddler's. The logic is all in `src/lib/baby.ts`, with its tests in
 `baby.test.ts`.
@@ -374,8 +383,33 @@ else stays the toddler's. The logic is all in `src/lib/baby.ts`, with its tests 
 - **Fussy button.** One tap is a `habits` row of kind `fussy`. After 3 in a week
   the card says how many came after an overlong stretch awake, with a feed due,
   or in the evening.
-- **No assumed times for him.** If he has been up more than twice the longest
-  normal stretch, the card asks for the missing sleep instead.
+- **Assumed times for him** (`guessSleeps` / `guessFeeds` in `baby.ts`, added
+  2026-12-01; tests in `guess.test.ts`). Nothing is stored: the app fills gaps
+  as it shows them, marks each "(assumed)" and paler, and keeps them out of his
+  learned windows. Up longer than his longest normal stretch plus 30 minutes:
+  naps go in at his windows, at his usual nap length. No bedtime logged by 30
+  minutes after his latest usual bedtime: a night from his window. A night
+  never ended: over at his usual wake-up (median of the last week's mornings,
+  else 7:00) once 2 hours past it, or at a waking in the 90 minutes before it.
+  A night waking never closed: back asleep 10 minutes after the feed in it, else
+  45 minutes in. A nap never ended: over at his usual length once 1 hour past
+  his longest normal nap. Down and never marked asleep: asleep 15 minutes in.
+  A nursing side left running over 30 minutes: stopped at 20. Nothing logged
+  for over 30 hours: no guesses, the card starts afresh. The "Filled in for
+  you" card lists the last day's guesses with Fix, and "Looks right" saves
+  them all as logged. Over twice his feed gap with no feed logged, the feed
+  clock stops nagging ("No feed logged since ...") and the badge stays quiet.
+- **Tummy time** (Habits tab; `tummyGoal` and friends in `baby.ts`). A goal by
+  age, checked 2026-12-01: 10 min a day under 2 weeks, 20 to 7 weeks, 30 to 3
+  months (AAP: 15-30 by 7 weeks; Canada's 24-Hour Movement Guidelines: at
+  least 30 for babies not yet crawling), 45 from 3 months, 60 from 5 months
+  (Cleveland Clinic 30 by 3 months, Pathways.org an hour). The clock counts down
+  to the goal while a spell runs, then counts up past it in green. Start / Done,
+  "+2 / +5 / +10 min" for spells done without the timer, every spell editable;
+  a spell left running past 20 minutes (30 from 3 months) is taken as his usual
+  spell. `habits` rows of kind `tummy`. Nudge `baby_tummy` while under the goal:
+  15 minutes after the first nap that ends 9-11 a.m. (else 11:00), then 1-3:30
+  p.m. (else 3:30).
 - **Was that feed enough?** (`feedAmount` in `baby.ts`, `FeedCheck.svelte`). For
   4 hours after a feed, a card on the Feed tab compares what he got with what
   he needs. Need: 150-200 mL per kg a day (NHS rough guide; capped at 900-1000
@@ -390,3 +424,24 @@ else stays the toddler's. The logic is all in `src/lib/baby.ts`, with its tests 
 
 Supabase needs the `feeds` table, the widened checks and his `babies` row: they
 are in `supabase/toddler.sql` (run before publishing any change that needs them).
+The 2026-12-01 changes alone are in `supabase/2026-12-kids-update.sql`.
+
+## Quick logging (both boys, added 2026-12-01)
+
+- **The app is "Kids"** on the home screen (it was "Sleep"). Android picks up the
+  new name by itself within a day or so; an iPhone keeps the old name until the
+  icon is removed and added again from Safari (then sign in and turn reminders
+  on again).
+- **Undo strip.** Every one-tap log (Put down, Woke up, Screen on, a bottle,
+  Fussy, tummy time...) shows a strip for 15 seconds: Undo, or 5 / 15 / 30 min
+  earlier for a late tap.
+- **In the notification shade.** On the phone that starts a screen, tummy time
+  or nursing, a notification stays while it runs, with a button that stops it
+  ("Screen off", "Done"). Android shows how long ago it started.
+- **Home-screen shortcuts** (Android): long-press the Kids icon for TV on/off,
+  Tummy time, Feed and Fussy; drag any of them out as its own icon. Each opens
+  the app and does it at once (`?do=` in `App.svelte`). iPhones have no
+  shortcuts for web apps.
+- **His Sleep tab** has a feed line (since the last feed, next due, Left /
+  Right / his usual bottle in one tap). His History shows the 14-day sleep chart
+  with feeds as ticks, every entry editable, and Sleeps and Feeds CSV exports.

@@ -14,7 +14,7 @@ const KID_KEY = 'shown-child';
 /** The tabs each child has, in order. */
 export const TABS: Record<Kid, Tab[]> = {
   toddler: ['sleep', 'habits', 'bath', 'growth', 'history'],
-  baby: ['sleep', 'feed', 'growth', 'history']
+  baby: ['sleep', 'feed', 'habits', 'growth', 'history']
 };
 
 function readKid(): Kid {
@@ -36,7 +36,43 @@ function readDismissed(): string[] {
   }
 }
 
+/**
+ * The strip that follows a one-tap log: Undo for a wrong tap, and "earlier"
+ * for a late one. `earlier.at` is the time the tap logged; `floor` the time it
+ * cannot go before (the sleep's start, say).
+ */
+export type Toast = {
+  id: number;
+  text: string;
+  undo?: () => Promise<unknown>;
+  earlier?: { at: number; floor: number; set: (ms: number) => Promise<unknown> };
+  /** minutes earlier already chosen */
+  shifted?: number;
+};
+
+/** How long the strip stays, in milliseconds. */
+export const TOAST_MS = 15_000;
+
 class Ui {
+  /** the undo strip, while it shows */
+  toast = $state<Toast | null>(null);
+  private toastTimer: ReturnType<typeof setTimeout> | null = null;
+
+  tell(toast: Omit<Toast, 'id'>) {
+    const id = Date.now();
+    this.toast = { ...toast, id };
+    this.keepToast();
+  }
+
+  /** Restart the strip's clock (after a tap on it). */
+  keepToast() {
+    if (this.toastTimer) clearTimeout(this.toastTimer);
+    const id = this.toast?.id;
+    this.toastTimer = setTimeout(() => {
+      if (this.toast?.id === id) this.toast = null;
+    }, TOAST_MS);
+  }
+
   /** the tab at the foot of the screen; the app always opens on Sleep */
   tab = $state<Tab>('sleep');
   /** the child on screen */
@@ -53,7 +89,7 @@ class Ui {
   /** the bath sheet: a new earlier bath (id null) or one to edit */
   bath = $state<{ id: string | null } | null>(null);
   /** the screen or soother sheet: a new earlier session (id null) or one to edit */
-  habit = $state<{ id: string | null; kind: 'screen' | 'soother' } | null>(null);
+  habit = $state<{ id: string | null; kind: 'screen' | 'soother' | 'tummy' | 'fussy' } | null>(null);
   /** the growth sheet: a new measurement (id null) or one to edit */
   growth = $state<{ id: string | null } | null>(null);
 
@@ -118,15 +154,32 @@ class Ui {
    * it exists (with the assumed end filled in), else a new one with the
    * assumed times. `end` null leaves the end empty (he may still be asleep).
    */
-  fixSleep(fix: { id: string | null; kind: SleepKind; start: number; end: number | null }) {
+  fixSleep(fix: { id: string | null; kind: SleepKind; start: number; end: number | null }, baby = false) {
     const woke_at = fix.end === null ? null : new Date(fix.end).toISOString();
-    if (fix.id) return this.editSleep(fix.id, woke_at ? { woke_at } : {});
-    this.newSleep({
-      kind: fix.kind,
-      place: fix.kind === 'catnap' ? 'car' : 'bed',
-      asleep_at: new Date(fix.start).toISOString(),
-      woke_at
-    });
+    if (fix.id) return this.editSleep(fix.id, woke_at ? { woke_at } : {}, baby);
+    this.newSleep(
+      {
+        kind: fix.kind,
+        place: fix.kind === 'catnap' ? 'car' : 'bed',
+        asleep_at: new Date(fix.start).toISOString(),
+        woke_at
+      },
+      baby
+    );
+  }
+
+  /**
+   * One of the baby's sleeps as the app shows it, guessed parts and all, opened
+   * so the real times can go in: a made-up sleep as a new one with its times
+   * filled in, a logged one with its guessed parts filled in.
+   */
+  fixBabySleep(s: Partial<Sleep> & { id: string; kind: SleepKind; guess?: { made?: boolean } }) {
+    const fields: Partial<Sleep> = {};
+    for (const key of ['in_bed_at', 'asleep_at', 'woke_at', 'wakings'] as const) {
+      if (s[key] !== undefined) (fields as Record<string, unknown>)[key] = s[key];
+    }
+    if (s.guess?.made) return this.newSleep({ kind: s.kind, place: 'bed', ...fields }, true);
+    this.editSleep(s.id, fields, true);
   }
 }
 

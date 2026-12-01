@@ -179,8 +179,12 @@ create table if not exists feeds (
 create index if not exists feeds_household_updated on feeds (household_id, updated_at);
 
 -- A fussy spell is a habits row of kind 'fussy', one tap, start and end the same.
+-- The baby's tummy time is kind 'tummy', with a start and an end like a screen.
 alter table habits drop constraint if exists habits_kind_check;
-alter table habits add constraint habits_kind_check check (kind in ('screen', 'soother', 'wean', 'fussy'));
+alter table habits add constraint habits_kind_check check (kind in ('screen', 'soother', 'wean', 'fussy', 'tummy'));
+
+-- A screen still on: when a parent last answered "Still on" to the 30-minute check.
+alter table habits add column if not exists checked_at timestamptz;
 
 -- The server stamps updated_at, so the pull never misses a row because one
 -- phone's clock runs behind the other's. Both triggers pin an empty
@@ -249,7 +253,7 @@ create table if not exists planned_reminders (
 -- gains them too.
 alter table planned_reminders drop constraint if exists planned_reminders_kind_check;
 alter table planned_reminders add constraint planned_reminders_kind_check
-check (kind in ('bedtime', 'wake', 'bath', 'test', 'log_wake', 'log_nap', 'log_bed', 'baby_feed', 'baby_nap'));
+check (kind in ('bedtime', 'wake', 'bath', 'test', 'log_wake', 'log_nap', 'log_bed', 'baby_feed', 'baby_nap', 'baby_tummy', 'screen_check'));
 
 create index if not exists planned_reminders_due on planned_reminders (send_at)
 where sent_at is null;
@@ -261,9 +265,10 @@ set search_path = '' as $$
 begin
   if new.send_at is not null and old.send_at is null then
     new.sent_at := null;
-  -- The baby's feed and nap nudges move with every feed and nap logged, so each
-  -- new time is a new nudge, even on a date one already went out.
-  elsif new.kind in ('baby_feed', 'baby_nap') and new.send_at is not null
+  -- The baby's feed, nap and tummy-time nudges move with every feed and nap
+  -- logged, and the "TV still on?" check with every "Still on", so each new
+  -- time is a new nudge, even on a date one already went out.
+  elsif new.kind in ('baby_feed', 'baby_nap', 'baby_tummy', 'screen_check') and new.send_at is not null
     and new.send_at is distinct from old.send_at then
     new.sent_at := null;
   end if;

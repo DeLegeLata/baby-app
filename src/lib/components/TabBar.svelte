@@ -1,7 +1,8 @@
 <script lang="ts">
-  // The screens, at the foot where a thumb reaches them: the toddler's five, the
-  // baby's four (Growth beside Feed, since his weight sets the feed check). A dot marks a tab that needs a look: a screen on or the soother
-  // in, a bath due; for the baby, a feed due or running, or his nap window open.
+  // The screens, at the foot where a thumb reaches them: five for each child
+  // (the baby's Habits is tummy time). A dot marks a tab that needs a look: a
+  // screen on or the soother in, a bath due; for the baby, a feed due or
+  // running, his nap window open, or tummy time running.
   import { app } from '../state.svelte';
   import { TABS, ui, type Tab } from '../ui.svelte';
 
@@ -14,14 +15,21 @@
     { id: 'history', label: 'History', icon: 'M4 20V11 M10 20V5 M16 20v-6 M21 20H3' }
   ];
 
-  const tabs = $derived(TABS[ui.kid].map((id) => all.find((t) => t.id === id)!));
+  // The baby's Habits is tummy time: a baby on his tummy, head up.
+  const TUMMY_ICON = 'M3 18h18 M7.5 12.5a2.5 2.5 0 1 0 0.01 0 M10.5 16c1-2.5 6-3 9.5-1.5';
+  const tabs = $derived(
+    TABS[ui.kid].map((id) => {
+      const tab = all.find((t) => t.id === id)!;
+      return ui.kid === 'baby' && id === 'habits' ? { ...tab, icon: TUMMY_ICON } : tab;
+    })
+  );
 
   const dot = $derived<Record<Tab, boolean>>(
     ui.kid === 'baby'
       ? {
           sleep: app.babyNext?.status === 'now' || app.babyNext?.status === 'past',
           feed: ['feeding', 'due', 'overdue'].includes(app.feed.status),
-          habits: false,
+          habits: Boolean(app.tummy.running),
           bath: false,
           growth: false,
           history: false

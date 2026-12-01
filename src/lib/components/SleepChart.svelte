@@ -6,7 +6,9 @@
   import { KIND_LABEL, OFF_LABEL } from '../model';
   import type { ChartRow, ChartSegment } from '../engine';
 
-  let { rows }: { rows: ChartRow[] } = $props();
+  // The baby's rows also carry his feeds, drawn as ticks under the bars.
+  let { rows }: { rows: (ChartRow & { feeds?: number[] })[] } = $props();
+  const hasFeeds = $derived(rows.some((r) => r.feeds));
 
   const W = 340;
   const LABEL = 54;
@@ -47,7 +49,7 @@
   <span><i class="key catnap"></i>Catnap</span>
   <span><i class="key in_bed"></i>In bed, awake</span>
   <span><i class="key night assumed"></i>Assumed</span>
-  <span>* unusual day</span>
+  {#if hasFeeds}<span><i class="key feed"></i>Feed</span>{:else}<span>* unusual day</span>{/if}
 </div>
 
 <div class="chart">
@@ -69,6 +71,9 @@
         {rowLabel(row.date)}{row.off ? ' *' : ''}
         {#if row.off}<title>{OFF_LABEL[row.off]}: left out of the learning</title>{/if}
       </text>
+      {#each row.feeds ?? [] as m}
+        <line x1={x(m)} x2={x(m)} y1={y + ROW - 5} y2={y + ROW - 1} stroke="var(--accent)" stroke-width="1.5" />
+      {/each}
       {#each row.segments as s}
         {@const left = x(s.start)}
         {@const width = Math.max(1.5, x(s.end) - x(s.start) - (s.end < 1440 ? 1 : 0))}

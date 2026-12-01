@@ -39,6 +39,8 @@
     if (f.status === 'none') return 'No feeds logged yet.';
     if (f.status === 'feeding') return 'Feeding now.';
     if (f.status === 'night') return 'Night: feed him when he wakes. No due time or nudges until 7 a.m.';
+    if (f.status === 'stale' && f.last)
+      return `No feed logged since ${at(f.last.start)}. Log the next one here.`;
     if (!f.nextAt) return '';
     const when = at(f.nextAt);
     if (f.status === 'overdue') return `Next feed was due at ${when}, ${since(app.now - f.nextAt)} ago.`;
@@ -63,8 +65,8 @@
   );
 
   const today = $derived(
-    app.feeds
-      .filter((x) => Date.parse(x.start_at) >= app.now - 24 * 3_600_000)
+    app.babyShownFeeds
+      .filter((x) => !x.deleted_at && Date.parse(x.start_at) >= app.now - 24 * 3_600_000)
       .sort((a, b) => Date.parse(b.start_at) - Date.parse(a.start_at))
   );
 
@@ -154,10 +156,10 @@
     <ul class="sleeps" style="margin-top: 6px">
       {#each today as x (x.id)}
         <li>
-          <span class="key feed" aria-hidden="true"></span>
+          <span class="key feed {x.guess ? 'guess' : ''}" aria-hidden="true"></span>
           <span class="what">
             <b>{tidy(at(Date.parse(x.start_at)))}</b>
-            <span class="muted">{describe(x)}{!x.end_at && x.method === 'breast' ? ' (running)' : ''}</span>
+            <span class="muted">{describe(x)}{!x.end_at && x.method === 'breast' ? ' (running)' : ''}{x.guess ? ' (end assumed: timer left on)' : ''}</span>
           </span>
           <button class="ghost" onclick={() => (ui.feed = { id: x.id, method: x.method })}>Edit</button>
         </li>

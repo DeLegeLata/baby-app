@@ -11,7 +11,71 @@ import type { Habit, HabitKind } from './model';
 import { MINUTE, addDays, ageInMonths, atMinutes, dateKey, daysBetween, toMs, type DateKey } from './time';
 
 export type HabitLike = Pick<Habit, 'id' | 'kind' | 'start_at' | 'end_at' | 'stage' | 'deleted_at'> &
-  Partial<Pick<Habit, 'note'>>;
+  Partial<Pick<Habit, 'note' | 'checked_at'>> & {
+    /** the end was filled in by the app: nobody marked it off */
+    guess?: boolean;
+  };
+
+// --- Left on: the 30-minute check ---------------------------------------------------------
+//
+// A screen (or a daytime soother) nobody turns off would count up all day. So 30
+// minutes after it starts, both phones ask "Is the TV still on?". "Still on"
+// asks again 30 minutes later. No answer within 15 minutes, and it counts as off
+// at the 30-minute mark, shown as assumed and open to correction. The soother
+// follows the same rule without the nudge.
+
+export const CHECK_MIN = 30;
+export const CHECK_GRACE_MIN = 15;
+
+/** When the current half-hour began: the start, or the last "still on". */
+export function checkFrom(h: HabitLike): number {
+  return toMs(h.checked_at ?? h.start_at);
+}
+
+/** Screens and soothers left running past the check, taken as off at the 30-minute mark. */
+export function guessHabits<T extends HabitLike>(habits: T[], now: number): T[] {
+  return habits.map((h) => {
+    if (h.deleted_at || h.end_at || (h.kind !== 'screen' && h.kind !== 'soother')) return h;
+    const from = checkFrom(h);
+    if (now < from + (CHECK_MIN + CHECK_GRACE_MIN) * MINUTE) return h;
+    return { ...h, end_at: new Date(from + CHECK_MIN * MINUTE).toISOString(), guess: true };
+  });
+}
+
+/** A running screen whose half-hour is up: the card asks "Still on?". */
+export function asking(h: HabitLike | null, now: number): boolean {
+  return Boolean(h && !h.end_at && now >= checkFrom(h) + CHECK_MIN * MINUTE);
+}
+
+export type CheckReminder = { kind: 'screen_check'; date: DateKey; sendAt: number | null; title: string; body: string };
+
+/**
+ * The "still on?" nudge for today and tomorrow (a screen started just before
+ * midnight asks after it). `habits` through guessHabits, so one already taken as
+ * off cancels it.
+ */
+export function screenCheckReminders(habits: HabitLike[], now: number, tz: string, name: string): CheckReminder[] {
+  const running = sessions(habits, 'screen').filter((h) => !h.end_at).at(-1) ?? null;
+  const today = dateKey(now, tz);
+  const dates = [today, addDays(today, 1)];
+  const sendAt = running ? checkFrom(running) + CHECK_MIN * MINUTE : null;
+  const at = (ms: number) => clockAt(ms, tz);
+  return dates.map((date) => {
+    const mine = sendAt !== null && dateKey(sendAt, tz) === date;
+    return {
+      kind: 'screen_check' as const,
+      date,
+      sendAt: mine ? sendAt : null,
+      title: 'Is the TV still on?',
+      body:
+        mine && running
+          ? tidy(
+              `${name}'s screen has been on since ${at(toMs(running.start_at))}. Tap Still on if it is. No answer, and it counts as off at ${at(sendAt!)}.`
+            )
+          : ''
+    };
+  });
+}
 
 /** the guide: under this many minutes of screens a day */
 export const SCREEN_LIMIT_MIN = 60;

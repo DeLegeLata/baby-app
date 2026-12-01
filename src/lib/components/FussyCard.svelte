@@ -3,6 +3,7 @@
   // spells follow long stretches awake (his schedule), a feed running late, or
   // the evening, when crying normally peaks at 6 to 8 weeks.
   import { app } from '../state.svelte';
+  import { ui } from '../ui.svelte';
   import { clockAt, dayLabel, since, tidy } from '../format';
   import { ageNorms, ageDays, babyNow } from '../baby';
 
@@ -24,26 +25,13 @@
     return `up ${since(awake)}${awake / 60_000 > max ? ', past his window' : ''}`;
   }
 
-  let justNow = $state<string | null>(null);
-
-  async function tap() {
-    const row = await app.logFussy();
-    justNow = row.id;
-    setTimeout(() => (justNow = null), 15_000);
-  }
 </script>
 
 <section class="card">
   <div class="spread">
     <h3>Fussy spells</h3>
-    <button class="primary" onclick={tap}>Fussy now</button>
+    <button class="primary" onclick={() => app.logFussy()}>Fussy now</button>
   </div>
-  {#if justNow}
-    <p class="muted">
-      Logged.
-      <button class="link" onclick={() => (app.removeHabit(justNow!), (justNow = null))}>Undo</button>
-    </p>
-  {/if}
 
   {#if app.fussy.lines.length}
     <ul class="reasons">
@@ -65,8 +53,9 @@
           <span class="what">
             <b>{dayLabel(h.start_at, tz)}, {tidy(clockAt(h.start_at, tz))}</b>
             {#if note}<span class="muted"> · {note}</span>{/if}
+            {#if h.note}<span class="muted"> · {h.note}</span>{/if}
           </span>
-          <button class="ghost" onclick={() => app.removeHabit(h.id)}>Remove</button>
+          <button class="ghost" onclick={() => (ui.habit = { id: h.id, kind: 'fussy' })}>Edit</button>
         </li>
       {/each}
     </ul>

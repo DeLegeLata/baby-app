@@ -214,7 +214,7 @@ details summary {
 }
 
 .chips button {
-  min-height: 36px;
+  min-height: 40px;
   padding: 6px 12px;
   border-radius: 999px;
   font-size: 15px;
@@ -784,4 +784,172 @@ hr.soft {
 .key.fussy {
   background: var(--warn);
   border-radius: 50%;
+}
+
+/* The undo strip after a one-tap log, at the top of the dock */
+.toast {
+  padding: 8px 12px 6px;
+  border-bottom: 1px solid var(--line);
+  background: var(--accent-soft);
+  font-size: 15px;
+}
+
+.toast-text {
+  font-weight: 600;
+}
+
+.toast .toast-x {
+  min-height: 40px;
+  min-width: 44px;
+  padding: 4px 8px;
+  font-size: 20px;
+  line-height: 1;
+}
+
+.toast-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+
+.toast-row button {
+  min-height: 44px;
+  padding: 6px 12px;
+  border-radius: 999px;
+}
+
+.toast-row button[aria-pressed='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.toast-row .undo {
+  margin-left: auto;
+  font-weight: 650;
+}
+
+/* The countdown for screens and tummy time */
+.countdown {
+  text-align: center;
+  margin: 8px 0 10px;
+}
+
+.countdown-time {
+  font-size: 44px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  margin: 0;
+}
+
+.countdown-caption {
+  margin: 2px 0 6px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.countdown-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.countdown-bar i {
+  display: block;
+  height: 100%;
+  background: var(--series-night);
+}
+
+.countdown.limit.past .countdown-time,
+.countdown.limit.past .countdown-caption {
+  color: var(--alarm);
+}
+
+.countdown.limit.past .countdown-bar i {
+  background: var(--alarm);
+}
+
+.countdown.goal.past .countdown-time {
+  color: var(--series-catnap);
+}
+
+.countdown.goal.past .countdown-bar i {
+  background: var(--series-catnap);
+}
+
+/* One big thumb-sized button on a card */
+.big-button {
+  width: 100%;
+  min-height: var(--tap);
+  font-size: 18px;
+}
+
+.center {
+  text-align: center;
+}
+
+.ask {
+  font-size: 20px;
+  font-weight: 650;
+  text-align: center;
+  margin: 4px 0 8px;
+}
+
+.note {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+}
+
+.quick {
+  align-items: center;
+  margin-top: 10px;
+}
+
+.quick .muted {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.quick button {
+  flex: 1;
+}
+
+.key.tummy {
+  background: var(--series-catnap);
+  border-radius: 50%;
+}
+
+.key.guess {
+  opacity: 0.5;
+  outline: 1px dashed var(--muted);
+  outline-offset: 1px;
+}
+
+.feedstrip p {
+  font-size: 15px;
+}
+
+.guesses {
+  border-style: dashed;
+}
+
+/* Small text links still need room for a thumb */
+button.link {
+  padding: 8px 0;
+}
+
+.feedstrip button {
+  padding: 10px 8px;
+  white-space: nowrap;
+}
+
+.feedstrip .next-side {
+  border-color: var(--series-night);
+  border-width: 2px;
 }

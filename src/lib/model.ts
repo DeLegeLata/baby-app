@@ -102,7 +102,7 @@ export type Sleep = SyncFields & {
  * it runs), and the weaning plan's stage changes: a 'wean' row moves the plan to
  * `stage` at start_at, and stage 0 stops it.
  */
-export type HabitKind = 'screen' | 'soother' | 'wean' | 'fussy';
+export type HabitKind = 'screen' | 'soother' | 'wean' | 'fussy' | 'tummy';
 
 export type Habit = SyncFields & {
   id: string;
@@ -111,6 +111,8 @@ export type Habit = SyncFields & {
   end_at: string | null;
   stage: number | null;
   note: string | null;
+  /** a screen still running: when a parent last said it was still on (the 30-minute check) */
+  checked_at?: string | null;
 };
 
 /** A bath. Baths given as part of a bedtime routine also count (see the "bath" activity). */
@@ -240,6 +242,7 @@ export const HABIT_COLUMNS = [
   'end_at',
   'stage',
   'note',
+  'checked_at',
   'logged_by',
   'rev',
   'updated_at',

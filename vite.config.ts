@@ -13,9 +13,9 @@ export default defineConfig({
       injectRegister: false,
       includeAssets: ['apple-touch-icon.png'],
       manifest: {
-        name: 'Sleep',
-        short_name: 'Sleep',
-        description: "A toddler's sleep, his schedule and his best bedtime, shared between two phones",
+        name: 'Kid App',
+        short_name: 'Kids',
+        description: 'Sleep, feeds, screens and tummy time for a toddler and a baby, shared between two phones',
         start_url: '.',
         scope: '.',
         display: 'standalone',
@@ -26,6 +26,14 @@ export default defineConfig({
           { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },
           { src: 'icon-512.png', sizes: '512x512', type: 'image/png' },
           { src: 'icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }
+        ],
+        // Long-press the icon on Android for these; each can be dragged out as an
+        // icon of its own. Each opens the app and does it at once (App.svelte, ?do=).
+        shortcuts: [
+          { name: 'TV on or off', short_name: 'TV', url: './?do=screen', icons: [{ src: 'shortcut-tv.png', sizes: '96x96', type: 'image/png' }] },
+          { name: 'Tummy time start or stop', short_name: 'Tummy', url: './?do=tummy', icons: [{ src: 'shortcut-tummy.png', sizes: '96x96', type: 'image/png' }] },
+          { name: 'Baby feeds', short_name: 'Feed', url: './?do=feed', icons: [{ src: 'shortcut-feed.png', sizes: '96x96', type: 'image/png' }] },
+          { name: 'Baby fussy now', short_name: 'Fussy', url: './?do=fussy', icons: [{ src: 'shortcut-fussy.png', sizes: '96x96', type: 'image/png' }] }
         ]
       },
       workbox: {
