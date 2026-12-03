@@ -7,7 +7,7 @@
   import { app } from '../state.svelte';
   import { ui } from '../ui.svelte';
   import { clockAt, dayLabel, dur, tidy } from '../format';
-  import { CHECK_GRACE_MIN, CHECK_MIN, SCREEN_LIMIT_MIN, asking, checkFrom, minutesOn, sessions } from '../habits';
+  import { SCREEN_LIMIT_MIN, asking, minutesOn, sessions } from '../habits';
   import { dateKey } from '../time';
   import Countdown from './Countdown.svelte';
 
@@ -37,13 +37,8 @@
       <button class="primary" style="flex: 1" onclick={() => app.screenStillOn()}>Still on</button>
       <button style="flex: 1" onclick={() => app.stopHabit('screen')}>It's off</button>
     </div>
-    <p class="muted center">
-      No answer by {at(checkFrom(screen.running) + (CHECK_MIN + CHECK_GRACE_MIN) * 60_000)} and it counts as off at
-      {at(checkFrom(screen.running) + CHECK_MIN * 60_000)}.
-    </p>
   {:else if screen.running}
     <button class="primary big-button" onclick={() => app.stopHabit('screen')}>Screen off</button>
-    <p class="muted center">Asks at {at(checkFrom(screen.running) + CHECK_MIN * 60_000)} if it is still on.</p>
   {:else}
     <button class="big-button" onclick={() => app.startHabit('screen')}>Screen on</button>
   {/if}
@@ -51,7 +46,7 @@
   {#if taken && !screen.running}
     <div class="note">
       <p style="margin: 0">
-        Nobody said the screen from {at(taken.start_at)} was still on, so it counts as off at {at(taken.end_at!)}.
+        Off at {at(taken.end_at!)} (assumed).
       </p>
       <div class="row" style="margin-top: 6px">
         <button onclick={() => app.screenStillOn()}>It's still on</button>
@@ -99,8 +94,4 @@
     </details>
   {/if}
 
-  <p class="muted" style="margin: 8px 0 0">
-    The Canadian Paediatric Society suggests under 1 hour a day for ages 2 to 5, and none in the hour before bed. A
-    screen still on when he goes to bed stops then.
-  </p>
 </section>

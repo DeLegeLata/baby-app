@@ -34,7 +34,7 @@
   {/if}
 
   <div class="row quick" role="group" aria-label="Tummy time done without the timer">
-    <span class="muted">Did some without the timer?</span>
+    <span class="muted">Add</span>
     {#each [2, 5, 10] as min}
       <button onclick={() => app.addTummy(min)}>+{min} min</button>
     {/each}
@@ -42,7 +42,7 @@
 
   {#if guessed.length}
     <p class="muted">
-      A spell nobody stopped was taken as {dur((Date.parse(guessed[0].end_at!) - Date.parse(guessed[0].start_at)) / 60_000)} long.
+      Assumed {dur((Date.parse(guessed[0].end_at!) - Date.parse(guessed[0].start_at)) / 60_000)}.
       <button class="link" onclick={() => (ui.habit = { id: guessed[0].id, kind: 'tummy' })}>Set the real time</button>
     </p>
   {/if}

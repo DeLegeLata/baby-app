@@ -50,7 +50,6 @@
       <h3>Filled in for you</h3>
       <button class="ghost" aria-label="Put this away; the guesses stand" onclick={() => ui.dismiss(key)}>×</button>
     </div>
-    <p class="muted" style="margin: 4px 0 0">Nothing was logged for these, so the app went by his usual day. Fix any that are wrong.</p>
     <ul class="sleeps" style="margin-top: 6px">
       {#each g.sleeps as s (s.id)}
         <li>

@@ -72,9 +72,7 @@
       </table>
     </div>
     {#if stats.some((s) => s.assumed)}
-      <p class="muted" style="margin: 6px 0 0">
-        * Assumed: he was put to bed but not marked asleep. Left out of the weekly averages and the learning.
-      </p>
+      <p class="muted" style="margin: 6px 0 0">* Assumed.</p>
     {/if}
   </details>
 </section>
@@ -82,11 +80,7 @@
 <section class="card">
   <h3>Before sleep</h3>
   {#if before.effects.length === 0}
-    <p class="muted" style="margin-top: 6px">
-      Choose what he did before a sleep from the list under "Before this sleep" on the Sleep tab, or when editing a
-      sleep. After a few nights, this shows how each activity lines up with how quickly he falls asleep, how often he
-      wakes and how long he sleeps.
-    </p>
+    <p class="muted" style="margin-top: 6px">Not enough yet.</p>
   {:else}
     {#if nightEffects.length}
       <ul class="reasons">
@@ -99,42 +93,23 @@
         {#each napEffects as effect (effect.activity)}<li>{effect.line}</li>{/each}
       </ul>
     {/if}
-    <p class="muted" style="margin: 10px 0 0">
-      These compare his own sleeps over the last 60 days, counting only those where at least one activity was
-      recorded, and leaving out unusual days. They show patterns, not proof: a busy day can bring both a trip to the
-      park and a good night, and a difference resting on a handful of nights can be chance.
-    </p>
   {/if}
 </section>
 
 <section class="card">
   <h3>Screens and the soother</h3>
   {#if habitLines.length === 0}
-    <p class="muted" style="margin-top: 6px">
-      Use Screen on and off, and answer "With the soother" on his sleeps. After a few nights, this shows how they line
-      up with how quickly he falls asleep, how often he wakes and how long he sleeps.
-    </p>
+    <p class="muted" style="margin-top: 6px">Not enough yet.</p>
   {:else}
     <ul class="reasons">
       {#each habitLines as effect (effect.key)}<li>{effect.kind === 'nap' ? `Naps: ${effect.line}` : effect.line}</li>{/each}
     </ul>
-    <p class="muted" style="margin: 10px 0 0">
-      The screen lines use the nights since the first screen was logged, so a day with screens that were not logged
-      counts as a day without. The soother lines use only sleeps where it was answered. Unusual days are left out.
-      Patterns, not proof.
-    </p>
   {/if}
 </section>
 
 <section class="card">
   <h3>Naps and bedtime</h3>
   <p style="margin: 6px 0 0">{napNote}</p>
-  <p class="muted" style="margin: 10px 0 0">
-    This sets how long he took to fall asleep at night (Put to bed to Fell asleep) against when that day's nap ended,
-    over the last 8 weeks, recent days counting most and unusual days left out. When later naps clearly mean a longer
-    wait, the nap suggested on home days moves earlier, by half an hour at most and keeping its length. A pattern in
-    his own days, not proof.
-  </p>
 </section>
 
 <section class="card">
@@ -168,7 +143,6 @@
 
 <section class="card">
   <h3>Export</h3>
-  <p class="muted">A spreadsheet of every sleep, or a one-page summary to print or bring to his doctor.</p>
   <div class="row">
     <button onclick={csv}>Download CSV</button>
     <button onclick={() => (ui.report = true)}>Doctor's summary</button>

@@ -67,18 +67,12 @@
     <p class="flag">Add his birth date in Settings to see his percentiles.</p>
     <button onclick={() => (ui.settings = true)}>Open Settings</button>
   {:else if pastFive}
-    <p class="muted" style="margin: 6px 0 0">
-      He is {age(today)} old. The WHO standards end at 5 years, so measurements from then on are listed without
-      a percentile.
-    </p>
+    <p class="muted" style="margin: 6px 0 0">He is {age(today)} old.</p>
   {:else}
     <p class="muted" style="margin: 6px 0 0">He is {age(today)} old today.</p>
   {/if}
   {#if !app.shownGrowth.length}
-    <p class="muted">
-      No measurements yet. Add his weight and height from a checkup or his health record. Older ones go in with their
-      own dates, and the charts fill in from there.
-    </p>
+    <p class="muted">No measurements yet.</p>
   {/if}
 </section>
 
@@ -91,10 +85,6 @@
       {#if words.before}<p class="muted" style="margin: 0 0 8px">{words.before}</p>{/if}
       {#if birth && !pastFive}
         <GrowthChart measure={m.id} {birth} {nowDay} points={series[m.id]} />
-        <p class="muted" style="margin: 6px 0 0; font-size: 13px">
-          Shaded: the 3rd to 97th percentiles for boys his age, darker from the 15th to the 85th; the firm line is the
-          50th.
-        </p>
       {/if}
     </section>
   {/if}
@@ -117,7 +107,3 @@
   </section>
 {/if}
 
-<p class="muted" style="margin: 4px 4px 12px; font-size: 13px">
-  Percentiles come from the WHO Child Growth Standards for boys, the tables behind the WHO Growth Charts for Canada.
-  Under 2, length is measured lying down; from 2, standing height, as at the doctor's.
-</p>

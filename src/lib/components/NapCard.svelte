@@ -69,12 +69,11 @@
       const a = clockAt(napStartAt, tz);
       const b = clockAt(napEndAt, tz);
       if (nap.asleep_at && nap.woke_at) return tidy(`Napped ${a} to ${b} (${dur(netSleepMinutes(nap, app.now))}).`);
-      const missing = !nap.asleep_at && !nap.woke_at ? 'asleep or awake' : !nap.asleep_at ? 'asleep' : 'awake';
-      return tidy(`Taken as ${a} to ${b}: he was not marked ${missing}. Save the real times if you know them.`);
+      return tidy(`${a} to ${b} (assumed).`);
     }
     // The status card above has the running times.
-    if (napStartAt !== null && napStartAt <= app.now) return 'He is asleep now. Check the times here once he is up.';
-    if (nap) return 'He is in bed, not asleep yet.';
+    if (napStartAt !== null && napStartAt <= app.now) return 'Asleep now.';
+    if (nap) return 'In bed, not asleep yet.';
     if (sched.noNap) return sched.daycare ? 'Daycare says he did not nap today.' : 'He did not nap today.';
     const usual =
       template.nap_start && template.nap_end
@@ -92,17 +91,17 @@
     }
     if (sched.daycare) {
       return usual
-        ? tidy(`Usually ${usual}. Change the times if today is different, and enter their report at pickup.`)
-        : 'Enter the nap times from their report at pickup.';
+        ? tidy(`Usually ${usual}.`)
+        : '';
     }
     if (suggestion) {
       return tidy(
         suggestedOver
-          ? `Today's suggested nap was ${clock12(suggestion.asleepBy)} to ${clock12(suggestion.upBy)}. Enter the times he really slept.`
-          : `Suggested today: in bed ${clock12(suggestion.inBed)}, asleep by ${clock12(suggestion.asleepBy)}, up by ${clock12(suggestion.upBy)}. Enter the real times once he is up.`
+          ? `Suggested ${clock12(suggestion.asleepBy)} to ${clock12(suggestion.upBy)}.`
+          : `Suggested: in bed ${clock12(suggestion.inBed)}, asleep by ${clock12(suggestion.asleepBy)}, up by ${clock12(suggestion.upBy)}.`
       );
     }
-    return 'Enter the nap times once he is up.';
+    return '';
   });
 
   async function save() {
@@ -139,17 +138,9 @@
     {#if sched.daycare}<span class="tag">Today</span>{/if}
   </div>
 
-  <p class="muted" style="margin: 6px 0 4px">{status}</p>
+  {#if status}<p class="muted" style="margin: 6px 0 4px">{status}</p>{/if}
 
   {#if !live}
-    {#if suggestion && !nap && !sched.noNap}
-      <details>
-        <summary>Why these times?</summary>
-        <ul>
-          {#each suggestion.reasons as reason}<li>{reason}</li>{/each}
-        </ul>
-      </details>
-    {/if}
     {#if changedWindow && !nap}
       <button class="link" onclick={useUsual}>{suggestion ? 'Use the suggested time' : 'Use the usual time'}</button>
     {/if}

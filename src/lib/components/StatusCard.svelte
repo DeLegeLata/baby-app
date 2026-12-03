@@ -68,7 +68,7 @@
       {tidy(
         `${KIND_LABEL[u.sleep.kind]} from ${dayLabel(Date.parse(u.sleep.asleep_at ?? u.sleep.in_bed_at!), tz)}, ${at(
           Date.parse(u.sleep.asleep_at ?? u.sleep.in_bed_at!)
-        )}, was never marked over. Taken as over at ${at(u.end)}.`
+        )}: end assumed ${at(u.end)}.`
       )}
     </AssumedNote>
   {/each}
@@ -82,8 +82,7 @@
       onfix={() => ui.fixSleep({ id: null, kind: 'nap', start: napNow.start, end: null })}
     >
       <span class="muted">
-        No nap is logged, so a nap is assumed. If he is not napping, tap "He did not nap" on the
-        {app.todaySchedule.daycare ? 'Daycare' : 'Nap'} card.
+        Not napping? Tap "He did not nap" on the {app.todaySchedule.daycare ? 'Daycare' : 'Nap'} card.
       </span>
     </AssumedNote>
   {:else if nightNow}
@@ -94,7 +93,7 @@
       label="Set when he really fell asleep"
       onfix={() => ui.fixSleep({ id: null, kind: 'night', start: nightNow.start, end: null })}
     >
-      <span class="muted">Not logged, so taken as asleep since {tidy(`${at(nightNow.start)}.`)}</span>
+      <span class="muted">{tidy(`Since ${at(nightNow.start)}.`)}</span>
     </AssumedNote>
   {:else if app.phase === 'awake'}
     <p class="muted">Awake</p>
@@ -118,9 +117,7 @@
     <p class="muted">In bed for {KIND_LABEL[cur.kind].toLowerCase()}</p>
     <p class="big">Settling {since(app.now - Date.parse(cur.in_bed_at!))}</p>
     <p class="muted">
-      {tidy(`In bed at ${at(Date.parse(cur.in_bed_at!))}.`)} He usually takes about
-      {dur(app.settle)} to fall asleep.
-      {#if app.asleepAssumed !== null}If nobody marks it, he is taken as asleep at {tidy(`${at(app.asleepAssumed)}.`)}{/if}
+      {tidy(`In bed at ${at(Date.parse(cur.in_bed_at!))}.`)}
     </p>
   {:else if app.phase === 'waking' && shown && openWaking}
     <p class="muted">Awake in the night</p>
@@ -133,7 +130,7 @@
   {/if}
   {#if cur && assumedAt !== null}
     <p class="muted">
-      Not marked asleep, so taken as asleep at {tidy(`${at(assumedAt)}.`)}
+      {tidy(`Asleep ${at(assumedAt)} (assumed).`)}
       <button class="link" onclick={() => ui.editSleep(cur.id)}>Set the real time</button>
     </p>
   {/if}
@@ -190,12 +187,6 @@
           (plan.mustBeUpAt ? ` Must be up by ${at(plan.mustBeUpAt)}.` : '')
       )}
     </p>
-    <details>
-      <summary>Why this time?</summary>
-      <ul>
-        {#each plan.reasons as reason}<li>{reason}</li>{/each}
-      </ul>
-    </details>
   {:else if app.bedtime && !nightNow}
     {@const plan = app.bedtime}
     <p class="next">
@@ -211,11 +202,5 @@
         {#each plan.assumptions as note}<li>{note}</li>{/each}
       </ul>
     {/if}
-    <details>
-      <summary>Why this time?</summary>
-      <ul>
-        {#each plan.reasons as reason}<li>{reason}</li>{/each}
-      </ul>
-    </details>
   {/if}
 </section>

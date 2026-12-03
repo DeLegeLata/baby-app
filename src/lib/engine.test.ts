@@ -395,12 +395,12 @@ describe('times nobody marked', () => {
     const sleeps = [sleep('night', '2026-10-06', '20:15', '+06:30')];
     const morning = new History(input(sleeps, t(THU, '09:00'))).lastUp()!;
     expect(clock(morning.at)).toBe('8:00 a.m.');
-    expect(morning.assumed).toMatch(/Last night's wake-up is not logged/);
+    expect(morning.assumed).toBe('Wake-up not logged: up at 8:00 a.m. (assumed).');
     expect(morning.fix).toMatchObject({ id: null, kind: 'night' });
     // A daycare day keeps daycare's window.
     const evening = new History(input(sleeps, t(THU, '17:00'))).lastUp()!;
     expect(clock(evening.at)).toBe('2:30 p.m.');
-    expect(evening.assumed).toMatch(/No nap is logged, so a nap from 12:30 p\.m\. to 2:30 p\.m\. is assumed/);
+    expect(evening.assumed).toMatch(/Nap 12:30 p\.m\. to 2:30 p\.m\. \(assumed\)/);
     // A home day: 12:30 to 3.
     const saturday = new History(input([], t(SAT, '17:00'))).lastUp()!;
     expect(clock(saturday.at)).toBe('3:00 p.m.');
@@ -483,7 +483,7 @@ describe('times nobody marked', () => {
     expect(later.lastUp()!.assumed).toMatch(/never marked over/);
     expect(later.facts(THU).nap).toMatchObject({ open: false, assumed: true, len: 60 });
     expect(planBedtime(input([nap], t(THU, '16:00'))).assumptions.join(' ')).toMatch(
-      /not marked over, so it is taken as ending at 2:45 p\.m\./
+      /Nap end assumed at 2:45 p\.m\./
     );
     // The learning keeps to naps someone marked over.
     expect(learn(new History(input([nap], t(FRI, '10:00'))), FRI).napEnd).toBe(14 * 60 + 30);

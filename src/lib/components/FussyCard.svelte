@@ -37,11 +37,6 @@
     <ul class="reasons">
       {#each app.fussy.lines as line}<li>{tidy(line)}</li>{/each}
     </ul>
-  {:else}
-    <p class="muted">
-      Tap whenever he is fussy or crying hard to settle. After a few, this shows whether the spells come after long
-      stretches awake, when a feed is due, or in the evening.
-    </p>
   {/if}
 
   {#if taps.length}

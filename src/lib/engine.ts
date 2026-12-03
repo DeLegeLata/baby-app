@@ -489,7 +489,7 @@ export class History {
         if (end !== null) {
           seen.push({
             at: end,
-            assumed: `${what} was never marked over, so he is taken as up at ${clockAt(end, this.tz)}.`,
+            assumed: `${what} never marked over: up at ${clockAt(end, this.tz)} (assumed).`,
             fix: { id: s.id, kind: s.kind, start: startMs(s)!, end }
           });
         }
@@ -500,7 +500,7 @@ export class History {
     if (nap) {
       seen.push({
         at: nap.end,
-        assumed: `No nap is logged, so a nap from ${clockAt(nap.start, this.tz)} to ${clockAt(nap.end, this.tz)} is assumed.`,
+        assumed: `Nap ${clockAt(nap.start, this.tz)} to ${clockAt(nap.end, this.tz)} (assumed).`,
         fix: { id: null, kind: 'nap', start: nap.start, end: nap.end }
       });
     }
@@ -525,7 +525,7 @@ export class History {
     const night = (this.byDay.get(addDays(date, -1)) ?? []).find((s) => s.kind === 'night' && !s.woke_at);
     return {
       at,
-      assumed: `Last night's wake-up is not logged, so he is taken as up at ${clockAt(at, this.tz)}.`,
+      assumed: `Wake-up not logged: up at ${clockAt(at, this.tz)} (assumed).`,
       fix: night
         ? { id: night.id, kind: 'night', start: startMs(night)!, end: at }
         : { id: null, kind: 'night', start: atMinutes(addDays(date, -1), ASSUME.bed, this.tz), end: at }
@@ -596,7 +596,7 @@ export function napScenario(
       kind: 'assumed',
       nap: facts.nap,
       catnaps,
-      note: `His nap was not marked over, so it is taken as ending at ${clock12(facts.nap.end)}.`
+      note: `Nap end assumed at ${clock12(facts.nap.end)}.`
     };
   }
   if (facts.nap && !facts.nap.open) {
@@ -626,7 +626,7 @@ export function napScenario(
         kind: 'assumed',
         nap,
         catnaps,
-        note: `Assuming the daycare nap, ${window}. Add their report at pickup to update this.`
+        note: `Assuming the daycare nap, ${window}.`
       };
     }
     // Only one parent logs, so a nap nobody logged is taken as had; "He did not nap" says otherwise.

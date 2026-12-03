@@ -330,7 +330,7 @@
   <p class="muted version">
     {tidy(`Version ${stamp(BUILD)}.`)}
     {#if ui.newerBuild}
-      {tidy(`A newer one (${stamp(ui.newerBuild)}) is on its way. If it has not arrived in a minute, close the app fully and open it again.`)}
+      {tidy(`Newer version waiting: if it does not load in a minute, close the app fully and reopen.`)}
     {/if}
   </p>
 </main>

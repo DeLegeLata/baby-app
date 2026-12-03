@@ -49,7 +49,7 @@
 
   {#if sched.off || sched.overridden}
     <p class="muted" style="margin: 6px 0 0">
-      {#if sched.off}<span class="tag">{OFF_LABEL[sched.off]}</span> Left out of the learning.{/if}
+      {#if sched.off}<span class="tag">{OFF_LABEL[sched.off]}</span>{/if}
       {#if sched.overridden}<span class="tag">Schedule changed</span>{/if}
     </p>
   {/if}

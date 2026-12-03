@@ -16,7 +16,6 @@
   const next = $derived(app.babyNext);
   const plan = $derived(app.babyPlan);
   const norms = $derived(app.babyNorms);
-  const name = $derived(app.baby.name);
 
   /** "in 25 min", "now", "10 min ago" */
   function relative(target: number): string {
@@ -30,15 +29,15 @@
   const statusLine = $derived.by(() => {
     if (!next) return '';
     if (next.status === 'later') return `Opens ${relative(next.start)}.`;
-    if (next.status === 'soon') return `Opens ${relative(next.start)}: time to start winding down (dim room, swaddle or sleep sack, a feed if due).`;
-    if (next.status === 'now') return next.kind === 'bed' ? 'Bedtime window now: put him down.' : 'Nap window now: put him down.';
-    return `He has been up ${since(app.now - next.awakeSince)}, past his window. Put him down as soon as you can: an overtired baby fights sleep.`;
+    if (next.status === 'soon') return `Opens ${relative(next.start)}.`;
+    if (next.status === 'now') return 'Now.';
+    return `Past his window.`;
   });
 
   const restOfDay = $derived.by(() => {
     const parts = plan.naps.map((n) => `${n.bridge ? 'catnap' : 'nap'} ${at(n.start)}`);
     if (plan.bedtime !== null) parts.push(`bedtime ${at(plan.bedtime)}`);
-    return parts.length ? tidy(`Rest of today, if naps run his usual length: ${parts.join(', ')}.`) : '';
+    return parts.length ? tidy(`Rest of today: ${parts.join(', ')}.`) : '';
   });
 
   const longNap = $derived(
@@ -69,33 +68,22 @@
 
   {#if st.state === 'unknown'}
     <p class="big">Start with his next sleep</p>
-    <p class="muted">
-      Tap <b>Put down</b> or <b>Fell asleep</b> when {name} next sleeps, and <b>Woke up</b> when he wakes. From the first
-      wake-up the app shows the window for his next nap and bedtime.
-    </p>
-    <button class="link" onclick={() => ui.newSleep({}, true)}>Or add his last sleep from earlier</button>
+    <button class="link" onclick={() => ui.newSleep({}, true)}>Add his last sleep</button>
   {:else if st.state === 'awake'}
     <p class="big">Up {since(app.now - st.since)}</p>
-    <p class="muted">since {tidy(`${at(st.since)}`)}{upFromGuess ? ' (assumed: nobody marked him awake)' : ''}.</p>
+    <p class="muted">since {tidy(`${at(st.since)}`)}{upFromGuess ? ' (assumed)' : ''}.</p>
     {#if next?.stale}
-      <p class="flag">That is much longer than babies his age usually stay awake.</p>
-      <p class="muted">If he slept since {tidy(`${at(st.since)},`)} add that sleep so his windows are right.</p>
+      <p class="flag">Longer than usual for his age.</p>
       <button onclick={() => ui.newSleep({}, true)}>Add the sleep</button>
     {:else if next}
       <p class="next" style="margin-bottom: 0">{what}</p>
       <p class="window {next.status}">{at(next.start)} to {at(next.end)}</p>
       <p class="muted">{tidy(statusLine)}</p>
       {#if restOfDay}<p class="muted">{restOfDay}</p>{/if}
-      <details>
-        <summary>Why this time?</summary>
-        <ul>
-          {#each next.reasons as reason}<li>{tidy(reason)}</li>{/each}
-        </ul>
-      </details>
     {/if}
   {:else if st.state === 'settling'}
     <p class="big">Settling {since(app.now - st.since)}</p>
-    <p class="muted">{tidy(`Down at ${at(st.since)}.`)} Tap Fell asleep once he drifts off.</p>
+    <p class="muted">{tidy(`Down at ${at(st.since)}.`)}</p>
   {:else if st.state === 'waking' && cur && openWaking}
     <p class="big">Awake {since(app.now - Date.parse(openWaking.start))}</p>
     <p class="muted">
@@ -111,13 +99,12 @@
       {/if}
     </p>
     {#if longNap}
-      <p class="flag">This nap is past {dur(norms.napCap)}. At his age Huckleberry suggests waking him gently, to keep his night sleep long.</p>
+      <p class="flag">Past {dur(norms.napCap)}: wake him gently.</p>
     {/if}
     {#if cur.kind !== 'night' && restOfDay}<p class="muted">{restOfDay}</p>{/if}
   {/if}
 
   {#if cur && cur.guess?.made}
-    <p class="muted">Nothing was logged, so this is his usual pattern. Tap <b>Woke up</b> when he wakes, or set the real times.</p>
     <button class="ghost" onclick={() => ui.fixBabySleep(cur)}>Set the real times</button>
   {:else if cur}
     <div class="chips" style="margin-top: 8px" role="group" aria-label="Kind of sleep">

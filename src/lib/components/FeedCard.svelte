@@ -10,7 +10,6 @@
   const tz = $derived(app.settings.time_zone);
   const at = (ms: number) => clockAt(ms, tz);
   const f = $derived(app.feed);
-  const norms = $derived(app.babyNorms);
 
   // The stopwatch ticks every second while a feed runs; the rest of the app moves by the minute.
   let tick = $state(Date.now());
@@ -38,9 +37,9 @@
   const dueLine = $derived.by(() => {
     if (f.status === 'none') return 'No feeds logged yet.';
     if (f.status === 'feeding') return 'Feeding now.';
-    if (f.status === 'night') return 'Night: feed him when he wakes. No due time or nudges until 7 a.m.';
+    if (f.status === 'night') return 'No due time overnight.';
     if (f.status === 'stale' && f.last)
-      return `No feed logged since ${at(f.last.start)}. Log the next one here.`;
+      return `No feed logged since ${at(f.last.start)}.`;
     if (!f.nextAt) return '';
     const when = at(f.nextAt);
     if (f.status === 'overdue') return `Next feed was due at ${when}, ${since(app.now - f.nextAt)} ago.`;
@@ -60,7 +59,7 @@
     !f.last
       ? ''
       : f.status === 'feeding'
-        ? tidy(`This feed started at ${at(f.last.start)}. The clock counts from there.`)
+        ? tidy(`Started ${at(f.last.start)}.`)
         : tidy(`Last: ${f.last.feeds.map(describe).join(' + ')}, started ${at(f.last.start)}.`)
   );
 
@@ -98,11 +97,6 @@
     <div>
       <p class="next" style="margin-top: 0">{tidy(dueLine)}</p>
       {#if lastLine}<p class="muted">{lastLine}</p>{/if}
-      {#if f.status !== 'none'}
-        <p class="muted">
-          Every {dur(f.gapMin)} or so by day, start to start{f.ownGapMin !== null ? ', from his last 4 days' : ` (usual at ${norms.label})`}.
-        </p>
-      {/if}
     </div>
   </div>
 
@@ -117,18 +111,12 @@
   </div>
   {#if running}
     <p class="muted" style="text-align: center">
-      {running.side ? `On the ${running.side}. Tap it to pause, the other side to switch.` : 'Paused. Tap a side to carry on.'}
+      {running.side ? `On the ${running.side}` : 'Paused'}
     </p>
     <div class="row">
       <button class="primary" style="flex: 1" onclick={() => app.finishNursing()}>Done nursing</button>
       <button class="ghost" onclick={() => app.removeFeed(running.id)}>Discard</button>
     </div>
-  {:else if f.lastNurse}
-    <p class="muted" style="text-align: center">
-      Last nursing: left {Math.round(f.lastNurse.left / 60)} min, right {Math.round(f.lastNurse.right / 60)} min{f.nextSide
-        ? `. Start on the ${f.nextSide}, which got less.`
-        : '.'}
-    </p>
   {/if}
 
   {#if app.topUp && !running}
@@ -162,8 +150,7 @@
     Today since midnight:
     {#if f.today.bottleMl}Bottles {f.today.bottleMl} mL ({f.today.formulaMl} formula, {f.today.breastMilkMl} breast milk).{/if}
     {#if f.today.nurseMin}Nursing {dur(f.today.nurseMin)}.{/if}
-    {#if !f.today.bottleMl && !f.today.nurseMin}None yet since he got up.{/if}
-    A usual bottle at {norms.label} is {norms.bottleMl[0]} to {norms.bottleMl[1]} mL.
+    {#if !f.today.bottleMl && !f.today.nurseMin}None yet.{/if}
   </p>
   {#if today.length}
     <ul class="sleeps" style="margin-top: 6px">
@@ -172,7 +159,7 @@
           <span class="key feed {x.guess ? 'guess' : ''}" aria-hidden="true"></span>
           <span class="what">
             <b>{tidy(at(Date.parse(x.start_at)))}</b>
-            <span class="muted">{describe(x)}{!x.end_at && x.method === 'breast' ? ' (running)' : ''}{x.guess ? ' (end assumed: timer left on)' : ''}</span>
+            <span class="muted">{describe(x)}{!x.end_at && x.method === 'breast' ? ' (running)' : ''}{x.guess ? ' (end assumed)' : ''}</span>
           </span>
           <button class="ghost" onclick={() => (ui.feed = { id: x.id, method: x.method })}>Edit</button>
         </li>

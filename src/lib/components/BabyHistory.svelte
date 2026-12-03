@@ -85,7 +85,6 @@
 
 <section class="card">
   <h3>{app.baby.name}'s last two weeks</h3>
-  <p class="muted" style="margin: 4px 0 8px">Tap a bar for its times. Paler bars were filled in because nothing was logged.</p>
   <SleepChart {rows} />
 </section>
 
@@ -144,7 +143,6 @@
 
 <section class="card">
   <h3>Export</h3>
-  <p class="muted" style="margin: 4px 0 8px">Spreadsheet files for a doctor's visit: every sleep, and every feed.</p>
   <div class="row">
     <button style="flex: 1" onclick={exportSleeps}>Sleeps (CSV)</button>
     <button style="flex: 1" onclick={exportFeeds}>Feeds (CSV)</button>

@@ -23,7 +23,6 @@
       .sort((a, b) => Date.parse(a.asleep_at ?? a.in_bed_at!) - Date.parse(b.asleep_at ?? b.in_bed_at!))
   );
 
-  const anyGuess = $derived(recent.some((s) => s.guess));
 
   function describe(s: BabySleep): string {
     const start = s.asleep_at ?? s.in_bed_at!;
@@ -47,7 +46,7 @@
 
   <table class="stats" style="margin-top: 6px">
     <tbody>
-      <tr><td>Naps</td><td>{t.napCount} <span class="muted">({norms.naps[0]} to {norms.naps[1]} is usual)</span></td></tr>
+      <tr><td>Naps</td><td>{t.napCount} <span class="muted">(usual {norms.naps[0]}–{norms.naps[1]})</span></td></tr>
       <tr><td>Day sleep</td><td>{daySleep}</td></tr>
       <tr>
         <td>Last night</td>
@@ -80,9 +79,6 @@
     </ul>
   {:else}
     <p class="muted">No sleeps in the last 24 hours.</p>
-  {/if}
-  {#if anyGuess}
-    <p class="muted" style="margin: 6px 0 0">Paler entries were filled in because nothing was logged; the totals include them.</p>
   {/if}
   <button class="link" style="margin-top: 8px" onclick={() => ui.newSleep({}, true)}>Add a sleep from earlier</button>
 </section>

@@ -4,7 +4,7 @@
   import { app } from '../state.svelte';
   import { ui } from '../ui.svelte';
   import { clockAt, dayLabel, dur, tidy } from '../format';
-  import { WEAN_STAGES, sessions } from '../habits';
+  import { sessions } from '../habits';
 
   const tz = $derived(app.settings.time_zone);
   const day = $derived(app.soother);
@@ -38,10 +38,6 @@
     {/if}
     <button class="ghost" onclick={() => (ui.habit = { id: null, kind: 'soother' })}>An earlier time...</button>
   </div>
-  <p class="muted" style="margin: 8px 0 0">
-    In and out are for the day. For sleeps, answer "With the soother" on the Sleep tab while he is in bed, or when
-    editing a sleep. A soother still in when he goes down stops here and counts for that sleep.
-  </p>
 
   {#if recent.length}
     <details>
@@ -62,13 +58,6 @@
 
   <h3 style="margin-top: 14px">Weaning plan</h3>
   {#if !wean.active}
-    <p class="muted" style="margin: 6px 0 0">
-      Four stages, about a week or two each: sleep and comfort only, then sleeps only, then night only, then gone. You
-      move it on; the app says when a stage has held for a week.
-    </p>
-    <ul class="reasons">
-      {#each wean.lines as line}<li>{line}</li>{/each}
-    </ul>
     <button class="primary" style="margin-top: 8px" onclick={() => app.setWeanStage(1)}>Start the plan</button>
   {:else}
     <ul class="reasons">
@@ -94,16 +83,4 @@
     </div>
   {/if}
 
-  <details>
-    <summary>The four stages</summary>
-    <ol>
-      {#each WEAN_STAGES as s}
-        <li><b>{s.name}.</b> {s.allowed}. A day counts as kept when {s.rule}.</li>
-      {/each}
-    </ol>
-    <p class="muted">
-      From the Canadian Paediatric Society: keep it to sleep and comfort, involve him when it goes (the soother fairy),
-      praise and cuddle, and don't give it back once it is gone. Tell daycare which stage you are on.
-    </p>
-  </details>
 </section>
