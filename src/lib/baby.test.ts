@@ -22,6 +22,8 @@ import {
   ownFeedGap,
   planDay,
   sleepTotals,
+  startSide,
+  topUpAdvice,
   type BabyInput,
   type FeedLike
 } from './baby';
@@ -245,8 +247,25 @@ describe('feeds', () => {
     const status = feedStatus(input(at(day, '11:00'), [], feeds));
     expect(status.nextAt).toBe(at(day, '13:00'));
     expect(status.lastSide).toBe('right');
-    expect(status.nextSide).toBe('left');
+    // 10 min left, 8 right: start on the right, which got less, though it ended there
+    expect(status.lastNurse).toEqual({ left: 600, right: 480 });
+    expect(status.nextSide).toBe('right');
     expect(status.today.breastMilkMl).toBe(60);
+  });
+
+  it('starts on the side that got less time last feed', () => {
+    const now = at(day, '12:00');
+    // 5 min left then 1 min right, ended on the right: start on the right
+    expect(feedStatus(input(now, [], [nurse(day, '10:00', 5, 1, 'right')])).nextSide).toBe('right');
+    expect(feedStatus(input(now, [], [nurse(day, '10:00', 1, 5, 'left')])).nextSide).toBe('left');
+    // within a minute of even: the side it did not end on
+    expect(feedStatus(input(now, [], [nurse(day, '10:00', 5, 5, 'right')])).nextSide).toBe('left');
+    // two goes at the same feed count together: 6 left, 3 right
+    const twice = [nurse(day, '10:00', 6, 0, 'left'), nurse(day, '10:20', 0, 3, 'right')];
+    expect(feedStatus(input(now, [], twice)).nextSide).toBe('right');
+    // a bottle since then changes nothing
+    expect(feedStatus(input(now, [], [nurse(day, '08:00', 5, 1, 'right'), bottle(day, '11:00')])).nextSide).toBe('right');
+    expect(startSide(null, null)).toBeNull();
   });
 
   it('learns his own daytime gap', () => {
@@ -382,6 +401,24 @@ describe('was that feed enough', () => {
     expect(a.nurseMl).toEqual([40, 70, 100]);
     expect(a.verdict).toBe('maybe');
     expect(a.topUpMl).toEqual([30, 50]);
+  });
+
+  it('offers a top-up while a bottle would still count as part of the feed', () => {
+    const rows = [w('2026-11-21', 5400)];
+    const nursed = nurse(day, '10:00', 8, 6, 'right'); // ends 10:14
+    const a = topUpAdvice(input(at(day, '10:30'), [], [nursed]), rows)!;
+    expect(a.verdict).toBe('maybe');
+    expect(a.offerMl).toEqual([30, 50]);
+    // 45 min from its start and 20 from its end have both gone: a bottle now would be a new feed
+    expect(topUpAdvice(input(at(day, '10:46'), [], [nursed]), rows)).toBeNull();
+    const small = bottle(day, '10:00', 60);
+    expect(topUpAdvice(input(at(day, '10:15'), [], [small]), rows)!.offerMl).toEqual([40, 60]);
+    // a full bottle: still a small one to offer if he roots for more
+    const full = topUpAdvice(input(at(day, '10:10'), [], [bottle(day, '10:00', 120)]), rows)!;
+    expect(full.verdict).toBe('enough');
+    expect(full.offerMl).toEqual([30, 30]);
+    const running = { ...nursed, end_at: null, side: 'left' as const, side_since: iso(day, '10:05') };
+    expect(topUpAdvice(input(at(day, '10:10'), [], [running]), rows)).toBeNull();
   });
 
   it('waits while a side runs and lets the card go after four hours', () => {

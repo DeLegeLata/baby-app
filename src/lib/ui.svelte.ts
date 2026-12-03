@@ -79,8 +79,8 @@ class Ui {
   kid = $state<Kid>(readKid());
   /** the baby's "Fell asleep" sheet */
   babyAsleep = $state(false);
-  /** the feed sheet: a new earlier feed (id null) or one to edit */
-  feed = $state<{ id: string | null; method: FeedMethod; ml?: number } | null>(null);
+  /** the feed sheet: a new earlier feed (id null) or one to edit; topUp opens it as a top-up bottle with the suggestion */
+  feed = $state<{ id: string | null; method: FeedMethod; ml?: number; topUp?: boolean } | null>(null);
   sleep = $state<SleepDraft | null>(null);
   day = $state<DateKey | null>(null);
   settings = $state(false);
@@ -92,6 +92,8 @@ class Ui {
   habit = $state<{ id: string | null; kind: 'screen' | 'soother' | 'tummy' | 'fussy' } | null>(null);
   /** the growth sheet: a new measurement (id null) or one to edit */
   growth = $state<{ id: string | null } | null>(null);
+  /** a newer version the site has that this phone has not switched to yet (its build time) */
+  newerBuild = $state<string | null>(null);
 
   /** whether any sheet is open: a new version waits until it closes, so nothing half-entered is lost */
   get sheetOpen(): boolean {

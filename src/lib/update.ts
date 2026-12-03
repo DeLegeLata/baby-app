@@ -4,9 +4,30 @@
 // never is. So this looks every time the app comes back on screen (and hourly while it
 // stays open), and switches to a downloaded version and reloads as soon as no sheet is
 // open and nothing is being typed, so nothing half-entered is lost.
+//
+// It also asks the site which version is newest (version.json, never cached). If this
+// phone is behind and no new version has started downloading within 20 seconds, it
+// fetches the service worker again under a fresh address, which gets past any stale
+// copy. That keeps the same registration, so notifications stay on: unregistering
+// would turn them off until someone switched them back on in Settings.
 import { ui } from './ui.svelte';
 
 const HOUR = 60 * 60 * 1000;
+const GRACE_MS = 20_000;
+
+/** When this copy of the app was built (ISO time). */
+export const BUILD = __APP_BUILD__;
+
+async function latestBuild(base: string): Promise<string | null> {
+  try {
+    const res = await fetch(`${base}version.json?t=${Date.now()}`, { cache: 'no-store' });
+    if (!res.ok) return null;
+    const body = await res.json();
+    return typeof body?.build === 'string' ? body.build : null;
+  } catch {
+    return null;
+  }
+}
 
 export function keepUpToDate(): void {
   if (import.meta.env.DEV || !('serviceWorker' in navigator)) return;
@@ -37,6 +58,7 @@ export function keepUpToDate(): void {
           if (busy() || !reg.waiting) return;
           reg.waiting.postMessage({ type: 'SKIP_WAITING' });
           clearInterval(switching!);
+          switching = null;
         };
         switching = setInterval(tryNow, 3000);
         tryNow();
@@ -49,12 +71,35 @@ export function keepUpToDate(): void {
         });
       });
 
+      // Behind the site, and nothing on its way: fetch the worker again under a fresh
+      // address. Once per newer version while the app stays open.
+      let pushedFor: string | null = null;
+      const nudgeIfStuck = (latest: string) => {
+        if (pushedFor === latest) return;
+        pushedFor = latest;
+        setTimeout(() => {
+          if (reloading || reg.installing || reg.waiting) return;
+          sw.register(`${base}sw.js?fresh=${Date.now()}`, { scope: base })
+            .then(() => {
+              if (reg.waiting) switchWhenIdle();
+            })
+            .catch(() => {});
+        }, GRACE_MS);
+      };
+
       // No signal just means no check this time.
-      const check = () => reg.update().catch(() => {});
+      const check = async () => {
+        await reg.update().catch(() => {});
+        const latest = await latestBuild(base);
+        if (!latest || latest <= BUILD) return;
+        ui.newerBuild = latest;
+        nudgeIfStuck(latest);
+      };
       document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible') check();
+        if (document.visibilityState === 'visible') void check();
       });
-      setInterval(check, HOUR);
+      setInterval(() => void check(), HOUR);
+      void check();
     })
     .catch(() => {});
 }

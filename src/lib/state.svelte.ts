@@ -46,7 +46,7 @@ import {
   babyClock,
   babyNow,
   babyReminders,
-  feedAmount,
+  topUpAdvice,
   feedStatus,
   forgotten,
   fussyInsight,
@@ -68,7 +68,7 @@ import {
   type Alert,
   type BabyInput,
   type BabyNow,
-  type FeedAmount
+  type TopUp
 } from './baby';
 import { clockAt, dur, tidy } from './format';
 import { ui } from './ui.svelte';
@@ -276,8 +276,8 @@ class AppState {
   babyTotals = $derived(sleepTotals(this.babyInput));
   babyForgotten = $derived(forgotten(this.babyInput));
   feed = $derived(feedStatus(this.babyInput, this.babyState));
-  /** whether his last feed looks like enough for his weight: a rough guess, shown after a feed */
-  feedCheck = $derived<FeedAmount | null>(feedAmount(this.babyInput, this.babyGrowth));
+  /** the top-up bottle to offer after a feed, while a bottle would still count as part of it */
+  topUp = $derived<TopUp | null>(topUpAdvice(this.babyInput, this.babyGrowth));
   fussy = $derived(fussyInsight(this.babyInput));
   /** today's tummy time against the goal for his age */
   tummy = $derived<TummyDay>(

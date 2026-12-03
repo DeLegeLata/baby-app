@@ -2,11 +2,24 @@ import { defineConfig } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { VitePWA } from 'vite-plugin-pwa';
 
+// Stamped into the app (the version line at the foot) and into version.json, which
+// src/lib/update.ts reads on every reopen so a phone can tell it is behind.
+const BUILD = new Date().toISOString();
+
 // base is the GitHub Pages sub-path: https://<user>.github.io/baby-app/
 export default defineConfig({
   base: '/baby-app/',
+  define: { __APP_BUILD__: JSON.stringify(BUILD) },
   plugins: [
     svelte(),
+    {
+      name: 'version-json',
+      apply: 'build',
+      generateBundle() {
+        // Not precached (the service worker's patterns skip .json), so it always comes from the site.
+        this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ build: BUILD }) });
+      }
+    },
     VitePWA({
       registerType: 'autoUpdate',
       // Registered in src/lib/update.ts, which also checks for a new version on reopen.

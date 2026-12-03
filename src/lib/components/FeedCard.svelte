@@ -123,8 +123,21 @@
       <button class="primary" style="flex: 1" onclick={() => app.finishNursing()}>Done nursing</button>
       <button class="ghost" onclick={() => app.removeFeed(running.id)}>Discard</button>
     </div>
-  {:else if f.lastSide}
-    <p class="muted" style="text-align: center">Last side: {SIDE_LABEL[f.lastSide].toLowerCase()}</p>
+  {:else if f.lastNurse}
+    <p class="muted" style="text-align: center">
+      Last nursing: left {Math.round(f.lastNurse.left / 60)} min, right {Math.round(f.lastNurse.right / 60)} min{f.nextSide
+        ? `. Start on the ${f.nextSide}, which got less.`
+        : '.'}
+    </p>
+  {/if}
+
+  {#if app.topUp && !running}
+    <button
+      style="width: 100%; margin-top: 10px"
+      onclick={() => (ui.feed = { id: null, method: 'bottle', ml: app.topUp!.offerMl[0], topUp: true })}
+    >
+      Top-up bottle
+    </button>
   {/if}
 
   <div class="row" style="margin-top: 10px">

@@ -47,4 +47,12 @@
       {/if}
     {/if}
   </div>
+  {#if app.topUp && !f.running}
+    <button
+      style="width: 100%; margin-top: 8px"
+      onclick={() => (ui.feed = { id: null, method: 'bottle', ml: app.topUp!.offerMl[0], topUp: true })}
+    >
+      Top-up bottle
+    </button>
+  {/if}
 </section>

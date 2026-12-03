@@ -6,7 +6,7 @@
   import { ui } from '../ui.svelte';
   import { fromLocalInput, toLocalInput } from '../format';
   import { MILK_LABEL, SIDE_LABEL, type FeedMethod, type Milk, type Side } from '../model';
-  import { nursingSeconds } from '../baby';
+  import { NURSE_ML_PER_MIN, NURSE_SIDE_CAP_MIN, nursingSeconds, type TopUp } from '../baby';
   import TimeField from './TimeField.svelte';
 
   let dialog = $state<HTMLDialogElement | null>(null);
@@ -20,9 +20,47 @@
   let note = $state('');
   let error = $state('');
   let confirming = $state(false);
+  /** the top-up suggestion, fixed when the sheet opens so it does not shift while she types */
+  let advice = $state<TopUp | null>(null);
 
   const tz = $derived(app.settings.time_zone);
   const editing = $derived(ui.feed?.id ? (app.feeds.find((f) => f.id === ui.feed!.id) ?? null) : null);
+
+  const kg = (x: number) => `${x.toFixed(2).replace(/0$/, '')} kg`;
+  const range = (a: number, b: number) => (b > a ? `${a} to ${b}` : `${a}`);
+
+  // What this feed gave him so far, what he needs, and the bottle to offer.
+  const adviceLines = $derived.by(() => {
+    const a = advice;
+    if (!a) return null;
+    const secs = a.session.feeds
+      .filter((f) => f.method === 'breast')
+      .map((f) => nursingSeconds(f, app.now))
+      .reduce((x, y) => ({ left: x.left + y.left, right: x.right + y.right }), { left: 0, right: 0 });
+    const L = Math.round(secs.left / 60);
+    const R = Math.round(secs.right / 60);
+    const nursed = a.nurseMl ? `nursed ${L + R} min (left ${L}, right ${R}), about ${a.nurseMl[1]} mL` : '';
+    const bottle = a.bottleMl ? `a ${a.bottleMl} mL bottle` : '';
+    const got = nursed && bottle ? `${bottle}, and ${nursed}` : nursed || bottle;
+    const w = a.weight;
+    const at = w.source === 'typical' ? `At about ${kg(w.kg)} (typical for his age: no weight logged)` : `At ${kg(w.kg)}`;
+    const need = `${at} he needs about ${range(a.needMl[0], a.needMl[1])} mL a feed.`;
+    const offer = range(a.offerMl[0], a.offerMl[1]);
+    const ask =
+      a.verdict === 'enough'
+        ? `That looks like enough. If he still roots or sucks his hands, offer about ${offer} mL.`
+        : a.verdict === 'maybe'
+          ? `He may have had enough. If he still seems hungry, offer about ${offer} mL.`
+          : `Offer about ${offer} mL.`;
+    return {
+      got: `This feed so far: ${got}.`,
+      need,
+      ask,
+      note: a.nurseMl
+        ? `A rough guess: nursing counts as about ${NURSE_ML_PER_MIN[1]} mL a minute, up to ${NURSE_SIDE_CAP_MIN} minutes a side.`
+        : ''
+    };
+  });
 
   $effect(() => {
     const draft = ui.feed;
@@ -48,6 +86,7 @@
     note = f?.note ?? '';
     error = '';
     confirming = false;
+    advice = !f && ui.feed?.topUp ? app.topUp : null;
   }
 
   function close() {
@@ -106,14 +145,23 @@
 
 <dialog bind:this={dialog} onclose={close}>
   <div class="spread">
-    <h3>{editing ? 'Edit feed' : method === 'bottle' ? 'Bottle' : 'Add a feed'}</h3>
+    <h3>{editing ? 'Edit feed' : advice ? 'Top-up bottle' : method === 'bottle' ? 'Bottle' : 'Add a feed'}</h3>
     <button class="ghost" onclick={close}>Close</button>
   </div>
 
-  <div class="chips" role="group" aria-label="Kind of feed">
-    <button aria-pressed={method === 'breast'} onclick={() => (method = 'breast')}>Nursing</button>
-    <button aria-pressed={method === 'bottle'} onclick={() => (method = 'bottle')}>Bottle</button>
-  </div>
+  {#if adviceLines}
+    <div class="topup">
+      <p>{adviceLines.got}</p>
+      <p class="muted">{adviceLines.need}</p>
+      <p><b>{adviceLines.ask}</b></p>
+      {#if adviceLines.note}<p class="muted">{adviceLines.note}</p>{/if}
+    </div>
+  {:else}
+    <div class="chips" role="group" aria-label="Kind of feed">
+      <button aria-pressed={method === 'breast'} onclick={() => (method = 'breast')}>Nursing</button>
+      <button aria-pressed={method === 'bottle'} onclick={() => (method = 'bottle')}>Bottle</button>
+    </div>
+  {/if}
 
   <label for="feed-start">Started</label>
   <TimeField id="feed-start" bind:value={start} />
@@ -173,3 +221,15 @@
     <p class="muted">Deleting removes it from both phones.</p>
   {/if}
 </dialog>
+
+<style>
+  .topup {
+    background: var(--accent-soft);
+    border-radius: 10px;
+    padding: 8px 12px;
+    margin: 4px 0 8px;
+  }
+  .topup p {
+    margin: 4px 0;
+  }
+</style>

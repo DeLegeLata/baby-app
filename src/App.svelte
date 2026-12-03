@@ -28,7 +28,6 @@
   import BabyDayCard from './lib/components/BabyDayCard.svelte';
   import FussyCard from './lib/components/FussyCard.svelte';
   import FeedCard from './lib/components/FeedCard.svelte';
-  import FeedCheck from './lib/components/FeedCheck.svelte';
   import FeedSheet from './lib/components/FeedSheet.svelte';
   import BabyHistory from './lib/components/BabyHistory.svelte';
   import BabyActionBar from './lib/components/BabyActionBar.svelte';
@@ -36,7 +35,8 @@
   import GuessCard from './lib/components/GuessCard.svelte';
   import TummyCard from './lib/components/TummyCard.svelte';
   import Toast from './lib/components/Toast.svelte';
-  import { since } from './lib/format';
+  import { clockAt, dayLabel, since, tidy } from './lib/format';
+  import { BUILD } from './lib/update';
   import { addDays, atMinutes } from './lib/time';
   import { ASSUME } from './lib/engine';
 
@@ -225,6 +225,9 @@
 
   let errorBanner = $state<HTMLElement | null>(null);
 
+  /** "Wed, Dec 3, 4:10 p.m." for a build time */
+  const stamp = (iso: string) => `${dayLabel(Date.parse(iso), app.settings.time_zone)}, ${clockAt(Date.parse(iso), app.settings.time_zone)}`;
+
   /** Sync now sits at the foot of the page and the reason a sync failed is near the top, so show it. */
   async function syncNow() {
     await app.sync();
@@ -277,7 +280,6 @@
 
   {#if ui.kid === 'baby'}
     {#if ui.tab === 'feed'}
-      <FeedCheck />
       <FeedCard />
     {:else if ui.tab === 'habits'}
       <TummyCard />
@@ -323,6 +325,14 @@
       </button>
     </div>
   {/if}
+
+  <!-- Which copy of the app this phone runs, to compare the two phones at a glance. -->
+  <p class="muted version">
+    {tidy(`Version ${stamp(BUILD)}.`)}
+    {#if ui.newerBuild}
+      {tidy(`A newer one (${stamp(ui.newerBuild)}) is on its way. If it has not arrived in a minute, close the app fully and open it again.`)}
+    {/if}
+  </p>
 </main>
 
 <!-- The sleep buttons on every tab, so bedtime is one tap from anywhere; the tabs under them. -->

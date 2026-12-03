@@ -814,6 +814,12 @@ function liveFeeds(feeds: FeedLike[]): FeedLike[] {
   return feeds.filter((f) => !f.deleted_at).sort((a, b) => toMs(a.start_at) - toMs(b.start_at));
 }
 
+/** Whether a feed starting at `at` counts as part of this one: a top-up. */
+export function joinsSession(s: FeedSession, at: number): boolean {
+  const lastStart = toMs(s.feeds.at(-1)!.start_at);
+  return at - lastStart <= SESSION_JOIN_MIN * MINUTE || (s.end !== null && at - s.end <= 20 * MINUTE);
+}
+
 export function feedSessions(feeds: FeedLike[], now: number): FeedSession[] {
   const out: FeedSession[] = [];
   for (const f of liveFeeds(feeds)) {
@@ -824,11 +830,7 @@ export function feedSessions(feeds: FeedLike[], now: number): FeedSession[] {
     const nurseMin = f.method === 'breast' ? (secs.left + secs.right) / 60 : 0;
     const ml = f.method === 'bottle' ? (f.bottle_ml ?? 0) : 0;
     const prev = out.at(-1);
-    const lastStart = prev ? toMs(prev.feeds.at(-1)!.start_at) : 0;
-    if (
-      prev &&
-      (start - lastStart <= SESSION_JOIN_MIN * MINUTE || (prev.end !== null && start - prev.end <= 20 * MINUTE))
-    ) {
+    if (prev && joinsSession(prev, start)) {
       prev.feeds.push(f);
       prev.ml += ml;
       prev.nurseMin += nurseMin;
@@ -855,10 +857,22 @@ export type FeedStatus = {
   /** stale: nothing logged for over twice his gap, so feeds surely went unlogged and the clock stops nagging */
   status: 'none' | 'feeding' | 'ok' | 'soon' | 'due' | 'overdue' | 'night' | 'stale';
   lastSide: Side | null;
-  /** the side to start on: the other one */
+  /** seconds on each side in the last feed with nursing */
+  lastNurse: { left: number; right: number } | null;
+  /** the side to start on: the one that got less time last feed */
   nextSide: Side | null;
   today: { sessions: number; bottleMl: number; formulaMl: number; breastMilkMl: number; nurseMin: number };
 };
+
+/**
+ * The side to start on: the one that got less time last feed, as the parents
+ * asked (5 min left and 1 min right means start on the right, whichever side
+ * it ended on). Within a minute of even, the side it did not end on.
+ */
+export function startSide(last: { left: number; right: number } | null, endedOn: Side | null): Side | null {
+  if (last && Math.abs(last.left - last.right) >= 60) return last.left < last.right ? 'left' : 'right';
+  return endedOn === 'left' ? 'right' : endedOn === 'right' ? 'left' : null;
+}
 
 function inFeedDay(at: number, tz: string): boolean {
   const min = minutesOf(dateKey(at, tz), at, tz);
@@ -898,7 +912,15 @@ export function feedStatus(input: BabyInput, now: BabyNow = babyNow(input)): Fee
 
   const sides = feeds.filter((f) => f.method === 'breast' && f.last_side);
   const lastSide = sides.at(-1)?.last_side ?? null;
-  const nextSide: Side | null = lastSide === 'left' ? 'right' : lastSide === 'right' ? 'left' : null;
+  // Both sides of the last feed with nursing, a second go at it within the same feed included.
+  const nursed = [...sessions].reverse().find((s) => s.feeds.some((f) => f.method === 'breast'));
+  const lastNurse = nursed
+    ? nursed.feeds
+        .filter((f) => f.method === 'breast')
+        .map((f) => nursingSeconds(f, input.now))
+        .reduce((a, b) => ({ left: a.left + b.left, right: a.right + b.right }), { left: 0, right: 0 })
+    : null;
+  const nextSide = startSide(lastNurse, lastSide);
 
   // Totals run by the calendar day, night feeds after midnight included, as Huckleberry's do.
   const from = atMinutes(dateKey(input.now, tz), 0, tz);
@@ -912,7 +934,7 @@ export function feedStatus(input: BabyInput, now: BabyNow = babyNow(input)): Fee
     nurseMin: Math.round(todays.reduce((s, x) => s + x.nurseMin, 0))
   };
 
-  const base = { running, last, gapMin, ownGapMin: own, lastSide, nextSide, today };
+  const base = { running, last, gapMin, ownGapMin: own, lastSide, lastNurse, nextSide, today };
   if (running) return { ...base, nextAt: null, status: 'feeding' };
   if (!last) return { ...base, nextAt: null, status: 'none' };
   const nightSleep = (now.state === 'asleep' || now.state === 'waking' || now.state === 'settling') && isNight(now.sleep);
@@ -1100,6 +1122,26 @@ export function feedAmount(input: BabyInput, rows: WeightRow[]): FeedAmount | nu
     topUpMl,
     gain: weightGain(input.birth_at, rows, dateKey(input.now, input.timeZone))
   };
+}
+
+export type TopUp = FeedAmount & {
+  /** the bottle to offer, low to high; the low end fills the sheet */
+  offerMl: [number, number];
+};
+
+/** A small bottle to offer when he still seems hungry, if the feed looks like enough. */
+export const TOP_UP_SMALL_ML = 30;
+
+/**
+ * The top-up bottle offer, asked for by tapping "Top-up bottle" rather than shown
+ * after every feed (the parents' choice): what this feed likely gave him, from the
+ * nursing minutes and any bottle, against his need. Only while a bottle given now
+ * would still count as part of this feed; null otherwise.
+ */
+export function topUpAdvice(input: BabyInput, rows: WeightRow[]): TopUp | null {
+  const a = feedAmount(input, rows);
+  if (!a || !joinsSession(a.session, input.now)) return null;
+  return { ...a, offerMl: a.topUpMl ?? [TOP_UP_SMALL_ML, TOP_UP_SMALL_ML] };
 }
 
 // --- Fussy spells -----------------------------------------------------------------------------------

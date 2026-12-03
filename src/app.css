@@ -953,3 +953,9 @@ button.link {
   border-color: var(--series-night);
   border-width: 2px;
 }
+
+.version {
+  font-size: 12px;
+  text-align: center;
+  margin: 12px 0 0;
+}
