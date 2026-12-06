@@ -19,8 +19,8 @@ import {
   type FeedLike
 } from './baby';
 import type { SleepLike } from './engine';
-import { asking, guessHabits, minutesOn, screenCheckReminders, type HabitLike } from './habits';
-import { atMinutes } from './time';
+import { asking, guessHabits, minutesOn, screenCheckReminders, settleOpen, stillOnTarget, type HabitLike } from './habits';
+import { addDays, atMinutes } from './time';
 
 const TZ = 'America/Toronto';
 const BIRTH = '2026-09-30T12:00:00.000Z';
@@ -276,6 +276,34 @@ describe('the TV left on', () => {
     const r = screenCheckReminders([s], at(DAY, '17:00'), TZ, 'Toddler');
     expect(r[0].sendAt).toBe(at(DAY, '17:05'));
     expect(r[0].body).toContain('since 4:00');
+  });
+
+  it('"Still on" picks the screen on now, never an older one left open (Dec 6)', () => {
+    // Thursday's screen and Friday's were never marked off; today's is on.
+    const thu = { ...screen('16:42'), start_at: iso(addDays(DAY, -3), '16:42') };
+    const fri = { ...screen('08:05'), start_at: iso(addDays(DAY, -2), '08:05') };
+    const now = screen('16:39');
+    // stored newest first, as liveHabits gives them
+    expect(stillOnTarget([now, fri, thu], at(DAY, '17:19'))?.id).toBe(now.id);
+    expect(stillOnTarget([thu, now, fri], at(DAY, '17:19'))?.id).toBe(now.id);
+    // today's turned off: an older open one is still not brought back
+    const off = { ...now, end_at: iso(DAY, '17:19') };
+    expect(stillOnTarget([off, fri, thu], at(DAY, '17:30'))).toBeNull();
+  });
+
+  it('"Still on" brings back a screen taken as off for two hours, not after', () => {
+    const s = screen('16:00'); // taken as off at 16:30
+    expect(stillOnTarget([s], at(DAY, '18:30'))?.id).toBe(s.id);
+    expect(stillOnTarget([s], at(DAY, '18:31'))).toBeNull();
+  });
+
+  it('a new screen writes in the assumed end of older ones left open', () => {
+    const thu = { ...screen('16:42'), start_at: iso(addDays(DAY, -3), '16:42') };
+    const running = screen('16:30');
+    const ended = { ...screen('12:00'), end_at: iso(DAY, '12:20') };
+    expect(settleOpen([running, ended, thu], 'screen', at(DAY, '16:50'))).toEqual([
+      { id: thu.id, end_at: iso(addDays(DAY, -3), '17:12') }
+    ]);
   });
 
   it('cancels the check once the screen is off', () => {

@@ -80,7 +80,9 @@ import {
   guessHabits,
   screenCheckReminders,
   screenDay,
+  settleOpen,
   sootherDay,
+  stillOnTarget,
   sootherWeek,
   weanStatus,
   type ScreenDay,
@@ -1206,11 +1208,18 @@ class AppState {
 
   // --- Screens and the soother --------------------------------------------------------
 
-  /** A screen or a daytime soother, from now. Starting one that is already on does nothing. */
+  /**
+   * A screen or a daytime soother, from now. Starting one that is already on does
+   * nothing. Older ones the app took as off get that time written in.
+   */
   async startHabit(kind: 'screen' | 'soother') {
     if (this.habits.some((h) => h.kind === kind && !h.end_at)) return;
     const at = Date.now();
-    const row = await this.act((who) => createHabit(who, kind, { start_at: new Date(at).toISOString() }));
+    const stale = settleOpen(this.habitsRaw, kind, at);
+    const row = await this.act(async (who) => {
+      for (const s of stale) await updateHabit(s.id, { end_at: s.end_at });
+      return createHabit(who, kind, { start_at: new Date(at).toISOString() });
+    });
     this.told(`${kind === 'screen' ? 'Screen on' : 'Soother in'} at ${this.clock(at)}`, () => deleteHabit(row.id), {
       at,
       set: (ms) => updateHabit(row.id, { start_at: new Date(ms).toISOString() })
@@ -1243,8 +1252,7 @@ class AppState {
    * brings back a screen the app had taken as off, when it never went off.
    */
   async screenStillOn() {
-    const open = this.habitsRaw.filter((h) => h.kind === 'screen' && !h.end_at && !h.deleted_at);
-    const latest = open.at(-1);
+    const latest = stillOnTarget(this.habitsRaw, Date.now());
     if (!latest) return;
     const now = new Date().toISOString();
     await this.act(() => updateHabit(latest.id, { checked_at: now }));

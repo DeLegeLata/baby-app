@@ -7,7 +7,7 @@
   import { app } from '../state.svelte';
   import { ui } from '../ui.svelte';
   import { clockAt, dayLabel, dur, tidy } from '../format';
-  import { SCREEN_LIMIT_MIN, asking, minutesOn, sessions } from '../habits';
+  import { REVIVE_MIN, SCREEN_LIMIT_MIN, asking, minutesOn, sessions } from '../habits';
   import { dateKey } from '../time';
   import Countdown from './Countdown.svelte';
 
@@ -19,8 +19,11 @@
   const earlier = $derived(all.filter((s) => !today.includes(s)).slice(0, 8));
   const length = (start: string, end: string | null) => dur(((end ? Date.parse(end) : app.now) - Date.parse(start)) / 60_000);
   const ask = $derived(asking(screen.running, app.now));
-  /** the latest screen, when the app took it as off in the last two hours */
-  const taken = $derived(today.find((s) => s.guess && app.now - Date.parse(s.end_at!) < 2 * 3_600_000) ?? null);
+  /** the latest screen, when the app took it as off in the last two hours ("It's still on" brings it back) */
+  const taken = $derived.by(() => {
+    const s = all[0];
+    return s?.guess && app.now - Date.parse(s.end_at!) <= REVIVE_MIN * 60_000 ? s : null;
+  });
 </script>
 
 <section class="card">

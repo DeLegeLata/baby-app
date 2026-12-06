@@ -42,6 +42,30 @@ export function guessHabits<T extends HabitLike>(habits: T[], now: number): T[] 
   });
 }
 
+/** "Still on" can bring back a screen the app took as off for this long after. */
+export const REVIVE_MIN = 120;
+
+/**
+ * The screen "Still on" is about: the newest screen, if nobody marked it off,
+ * and not one the app took as off hours ago. An older screen left open is never
+ * it, so the tap can't bring back one from days before. `raw` as stored.
+ */
+export function stillOnTarget<T extends HabitLike>(raw: T[], now: number): T | null {
+  const latest = sessions(raw, 'screen').at(-1);
+  if (!latest || latest.end_at) return null;
+  return now - (checkFrom(latest) + CHECK_MIN * MINUTE) <= REVIVE_MIN * MINUTE ? latest : null;
+}
+
+/**
+ * Ones of a kind still open in storage that the app has taken as off, with that
+ * time. A new one starting writes it in, so an old one never lingers open.
+ */
+export function settleOpen(raw: HabitLike[], kind: HabitKind, now: number): { id: string; end_at: string }[] {
+  return guessHabits(raw, now)
+    .filter((h) => h.kind === kind && h.guess)
+    .map((h) => ({ id: h.id, end_at: h.end_at! }));
+}
+
 /** A running screen whose half-hour is up: the card asks "Still on?". */
 export function asking(h: HabitLike | null, now: number): boolean {
   return Boolean(h && !h.end_at && now >= checkFrom(h) + CHECK_MIN * MINUTE);
@@ -83,7 +107,7 @@ export const SCREEN_LIMIT_MIN = 60;
 export const SCREEN_CLEAR_MIN = 60;
 
 /** Live sessions of a kind, earliest first. */
-export function sessions(habits: HabitLike[], kind: HabitKind): HabitLike[] {
+export function sessions<T extends HabitLike>(habits: T[], kind: HabitKind): T[] {
   return habits
     .filter((h) => !h.deleted_at && h.kind === kind)
     .sort((a, b) => toMs(a.start_at) - toMs(b.start_at));
